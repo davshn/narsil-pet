@@ -118,7 +118,7 @@ async function platformOf($: EngineInterface): Promise<Platform> {
   return platform
 }
 
-// `name` is the script's name without its suffix (`speak`, `toast`).
+// `name` is the script's name without its suffix (`speak`).
 async function launch($: EngineInterface, name: string, env: Record<string, string>): Promise<boolean> {
   const os = await platformOf($)
   if (os === 'mac') {
@@ -219,9 +219,8 @@ async function startOverlay($: EngineInterface): Promise<void> {
   await powershell($, script, { ...env, NARSIL_SERVER: `${root}\\overlay\\server.cjs` })
 }
 
-// The desktop app's id of this conversation (`local_…`), what its
-// claude://code/continue link opens, and the folder it works in; both set at
-// session.start.
+// The desktop app's id of this conversation (`local_…`) and the folder it
+// works in; both set at session.start.
 let hostSession = ''
 let sessionTitle = ''
 
@@ -234,12 +233,6 @@ async function titleOf($: EngineInterface): Promise<string> {
 async function noteTitle($: EngineInterface, title: string | undefined): Promise<void> {
   const name = title?.trim()
   if (name && name !== (await read($, convTitle))) await update($, convTitle, () => name)
-}
-
-function conversationLink(): string {
-  return /^local_[A-Za-z0-9-]{1,64}$/.test(hostSession)
-    ? `claude://code/continue?session=${hostSession}&source=desktop_action`
-    : ''
 }
 
 // Every conversation pushes its state: the hub serves it to the others.
@@ -402,17 +395,16 @@ async function stopOverlay($: EngineInterface): Promise<void> {
     .catch(() => undefined)
 }
 
+// Only Claude Code's own notification, when the host has it turned on: the mod
+// shows none of its own, so where Claude's are off the voice alone tells you.
 async function notify($: EngineInterface, title: string, text: string): Promise<void> {
   // try, not .catch: where the host has no notify at all the call throws
   // before it returns a promise.
   try {
-    if ((await $.ui.notify(text, { title })).isSent) return
+    await $.ui.notify(text, { title })
   } catch {
-    // no notification channel: the mod's own script below
+    // no notification channel: nothing is shown
   }
-  // The system's own notification (overlay/toast.*); on Windows, clicking it
-  // opens this conversation too.
-  await launch($, 'toast', { NARSIL_TITLE: title, NARSIL_TEXT: text, NARSIL_LINK: conversationLink() })
 }
 
 type EventKind = 'done' | 'question' | 'error'
@@ -1314,7 +1306,7 @@ export const register: Register = on => {
     if (arg === 'prueba') {
       await setMood($, 'celebrating', 'prueba')
       // A test shows the notification in quiet mode too.
-      await announce($, 'done', 'Así te avisaré', 'Haz clic para volver a esta conversación.', 'Hola, soy Narsil. Así sonaré cuando termine.', true)
+      await announce($, 'done', 'Así te avisaré', 'Esta es una prueba del aviso.', 'Hola, soy Narsil. Así sonaré cuando termine.', true)
       return { text: 'Narsil: prueba de aviso y voz lanzada.' }
     }
     if (arg === 'estado') {

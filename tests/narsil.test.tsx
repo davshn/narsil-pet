@@ -56,6 +56,7 @@ function engine(
     fleet = [],
     hub,
     earSent = 'none',
+    notify = 'sent',
   }: {
     hasClock?: boolean
     store?: Record<string, unknown>
@@ -81,12 +82,22 @@ function engine(
     hub?: { ping: string; quits?: number }
     // what the hub answers /ear/sent: the ms since the ear last sent a message
     earSent?: string | (() => string)
+    // Claude Code's notification: shown, turned off, or no channel at all
+    notify?: 'sent' | 'off' | 'none'
   } = {},
 ): Posted[] {
   const posts: Posted[] = []
   let isUp = !isOverlayDown
   let isStale = isOverlayStale
   const uname = { windows: 'MINGW64_NT-10.0', mac: 'Darwin', linux: 'Linux' }[os]
+  notified.length = 0
+  // 'none': nothing answers ui.notify, as on a host with no notifications
+  if (notify !== 'none') {
+    on('ui.notify', (_, e) => {
+      if (notify === 'sent') notified.push(e as never)
+      return { value: { isSent: notify === 'sent' } }
+    })
+  }
   on('store.get', (_, e) => ({ value: e.key === 'overlayToken' ? 'secret-token' : store[e.key] }))
   on('store.set', (_, e) => {
     store[e.key] = e.value
@@ -226,7 +237,7 @@ test('each state change is pushed to the hub with its token and session, without
   expect(posts.some(p => 'svg' in p.body)).toBe(false)
 })
 
-test('a question from Claude is a system notification that opens its conversation', async ($, on) => {
+test('a question from Claude is a Claude Code notification', async ($, on) => {
   const runs: Ran[] = []
   const posts = engine(on, null, { runs })
   on('tool.call', () => ({ result: {} }))
@@ -234,10 +245,9 @@ test('a question from Claude is a system notification that opens its conversatio
 
   await $.tool.call({ tool: 'AskUserQuestion', questions: [] } as never)
 
-  const asked = toasts(runs)
+  const asked = notices()
   expect(asked.length).toBe(1)
-  expect(asked[0]?.NARSIL_TITLE).toBe('Narsil · Te necesito')
-  expect(asked[0]?.NARSIL_LINK).toBe('claude://code/continue?session=local_abc-123&source=desktop_action')
+  expect(asked[0]?.title).toBe('Narsil · Te necesito')
   expect(posts.some(p => p.url.endsWith('/event'))).toBe(false)
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: /TE NECESITA/ })).toBeDefined()
@@ -253,9 +263,9 @@ test('a permission dialog you must answer is told as a question', async ($, on) 
 
   await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: { command: 'rm -rf build' }, permission_mode: 'default' })
 
-  const asked = toasts(runs)
-  expect(asked[0]?.NARSIL_TITLE).toBe('Narsil · Te necesito')
-  expect(asked[0]?.NARSIL_TEXT).toBe('Pido permiso para usar Bash.')
+  const asked = notices()
+  expect(asked[0]?.title).toBe('Narsil · Te necesito')
+  expect(asked[0]?.text).toBe('Pido permiso para usar Bash.')
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: /TE NECESITA/ })).toBeDefined()
   await ui.unmount()
@@ -274,7 +284,7 @@ test('an ask the mode settles by itself (bypass permissions) raises no alarm', a
   await $.tool.call({ tool: 'Bash', command: 'rm -rf build' })
   await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: {}, permission_mode: 'bypassPermissions' })
 
-  expect(toasts(runs)).toEqual([])
+  expect(notices()).toEqual([])
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: /TE NECESITA/ })).toBeUndefined()
   await ui.unmount()
@@ -288,7 +298,7 @@ test('a permission a settings hook answers raises no alarm', async ($, on) => {
 
   await $.classic.PermissionRequest({ tool_name: 'Edit', tool_input: {}, permission_mode: 'default' })
 
-  expect(toasts(runs)).toEqual([])
+  expect(notices()).toEqual([])
 })
 
 test('the open conversations are counted by state for /narsil estado, and the band lists them instead', async ($, on) => {
@@ -565,7 +575,7 @@ test('Narsil names herself, never Claude, in what she says and shows', async ($,
   await $.tool.call({ tool: 'AskUserQuestion', questions: [] } as never)
   await $.tool.call({ tool: 'Grep', pattern: 'TODO' } as never)
 
-  expect(toasts(runs)[0]?.NARSIL_TITLE).toBe('Narsil · Te necesito')
+  expect(notices()[0]?.title).toBe('Narsil · Te necesito')
   for (const post of posts.filter(p => p.url.endsWith('/state'))) {
     expect(String(post.body.headline)).not.toContain('Claude')
   }
@@ -908,7 +918,7 @@ test('/narsil discreto keeps her quiet, and /narsil normal brings everything bac
   const runs: Ran[] = []
   const { clock } = await tipEngine($, on, { os: 'mac', runs, store: noWindow(), hasSteps: true })
   const spoken = () => runs.filter(r => scriptOf(r).endsWith('/overlay/speak.sh')).map(r => r.env.NARSIL_TEXT)
-  const toasts = () => runs.filter(r => scriptOf(r).endsWith('/overlay/toast.sh')).map(r => r.env.NARSIL_TITLE)
+  const toasts = () => notices().map(t => t.title)
 
   const quiet = await $.command.run({ command: 'narsil', args: 'discreto', ...TYPED })
   expect(quiet.text).toContain('modo discreto')
@@ -1463,12 +1473,14 @@ test('in the light theme the glow and halo are fainter, so her pale body keeps i
 // A fresh store each time: the test engine keeps what the mod writes to it.
 const noWindow = () => ({ prefs: { isHidden: false, isMuted: false } })
 const scriptOf = (r: Ran) => r.env.NARSIL_SCRIPT ?? ''
-// The system notifications the mod's own scripts showed (toast.ps1, toast.sh).
-function toasts(runs: Ran[]): Record<string, string>[] {
-  return runs.filter(r => /toast\.(ps1|sh)$/.test(scriptOf(r))).map(r => r.env)
+// The notifications the mod asked Claude Code for ($.ui.notify), this test's
+// alone: engine() empties the list. The mod shows none of its own.
+const notified: Record<string, unknown>[] = []
+function notices(): { title: string; text: string }[] {
+  return notified.map(e => ({ title: String(e.title), text: String(e.text) }))
 }
 
-test('on macOS Narsil speaks and notifies with its own scripts, detached, never PowerShell', async ($, on) => {
+test('on macOS Narsil speaks with her own script, detached, and notifies through Claude Code, never PowerShell', async ($, on) => {
   const runs: Ran[] = []
   engine(on, null, { os: 'mac', runs, store: noWindow() })
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
@@ -1481,9 +1493,8 @@ test('on macOS Narsil speaks and notifies with its own scripts, detached, never 
   }
   const voice = launched.find(r => scriptOf(r).endsWith('/overlay/speak.sh'))
   expect(voice?.env.NARSIL_TEXT).toBe('Hola, soy Narsil. Así sonaré cuando termine.')
-  const toast = launched.find(r => scriptOf(r).endsWith('/overlay/toast.sh'))
-  expect(toast?.env.NARSIL_TITLE).toBe('Narsil · Así te avisaré')
-  expect(toast?.env.NARSIL_TEXT).toBe('Haz clic para volver a esta conversación.')
+  expect(launched.map(scriptOf).filter(s => !s.endsWith('/overlay/speak.sh'))).toEqual([])
+  expect(notices()).toEqual([{ title: 'Narsil · Así te avisaré', text: 'Esta es una prueba del aviso.' }])
   expect(runs.some(r => r.argv[0] === 'powershell.exe')).toBe(false)
 })
 
@@ -1564,7 +1575,7 @@ test('with the hub down, the heartbeat starts it again, and a question still goe
   await $.tool.call({ tool: 'Edit', file_path: 'C:/repo/a.ts', old_string: 'a', new_string: 'b' } as never)
   expect(posts.filter(p => p.url.endsWith('/state')).at(-1)?.body.status).toBe('working')
   await $.tool.call({ tool: 'AskUserQuestion', questions: [] } as never)
-  expect(toasts(runs).map(t => t.NARSIL_TITLE)).toEqual(['Narsil · Te necesito'])
+  expect(notices().map(t => t.title)).toEqual(['Narsil · Te necesito'])
   expect(posts.some(p => p.url.endsWith('/event'))).toBe(false)
 })
 
@@ -1579,7 +1590,7 @@ test('an older hub left running (one that still opened the window) is closed and
   expect(posts.some(p => p.url.endsWith('/state'))).toBe(true)
 })
 
-test('on Windows Narsil speaks, notifies and starts the hub through PowerShell', async ($, on) => {
+test('on Windows Narsil speaks and starts the hub through PowerShell, and notifies through Claude Code', async ($, on) => {
   const runs: Ran[] = []
   engine(on, null, { os: 'windows', runs, store: noWindow(), hasClock: false })
   const clock = mock.clock(on, { now: 1_000_000 })
@@ -1590,9 +1601,32 @@ test('on Windows Narsil speaks, notifies and starts the hub through PowerShell',
 
   const powershell = runs.filter(r => r.argv[0] === 'powershell.exe')
   expect(powershell.some(r => scriptOf(r).endsWith('\\overlay\\speak.ps1'))).toBe(true)
-  expect(powershell.some(r => scriptOf(r).endsWith('\\overlay\\toast.ps1'))).toBe(true)
+  expect(notices().map(t => t.title)).toEqual(['Narsil · Así te avisaré'])
   expect(powershell.some(r => String(r.env.NARSIL_SERVER).endsWith('\\overlay\\server.cjs'))).toBe(true)
+  expect(powershell.some(r => /toast/.test(scriptOf(r)))).toBe(false)
   expect(runs.some(r => r.argv[0] === '/bin/sh')).toBe(false)
+})
+
+// What the mod runs for /narsil prueba on Windows when Claude Code's
+// notification is `notify`: only the voice, never a notification of its own.
+async function testAlertScripts($: Engine, on: On, notify: 'off' | 'none'): Promise<string[]> {
+  const runs: Ran[] = []
+  engine(on, null, { os: 'windows', runs, store: noWindow(), notify })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.command.run({ command: 'narsil', args: 'prueba', ...TYPED })
+  return runs.map(scriptOf).filter(Boolean)
+}
+
+test('with Claude Code notifications turned off, the mod shows none of its own: the voice alone tells you', async ($, on) => {
+  const scripts = await testAlertScripts($, on, 'off')
+  expect(scripts.filter(s => !s.endsWith('\\overlay\\speak.ps1'))).toEqual([])
+  expect(scripts.some(s => s.endsWith('\\overlay\\speak.ps1'))).toBe(true)
+})
+
+test('where the host has no notifications at all, the mod shows none of its own either', async ($, on) => {
+  const scripts = await testAlertScripts($, on, 'none')
+  expect(scripts.filter(s => !s.endsWith('\\overlay\\speak.ps1'))).toEqual([])
+  expect(scripts.some(s => s.endsWith('\\overlay\\speak.ps1'))).toBe(true)
 })
 
 test('on another system Narsil runs none of her scripts', async ($, on) => {
@@ -2312,9 +2346,9 @@ function hubTip(posts: Posted[]): unknown {
   return posts.filter(p => p.url.endsWith('/state')).pop()?.body.tip
 }
 
-// The system notifications titled `title`.
-function alerts(runs: Ran[], title: string): Record<string, string>[] {
-  return toasts(runs).filter(t => t.NARSIL_TITLE === `Narsil · ${title}`)
+// The notifications titled `title`.
+function alerts(title: string): { title: string; text: string }[] {
+  return notices().filter(t => t.title === `Narsil · ${title}`)
 }
 
 test('a command failing again and again, or a file edited again and again, raises no loop alert', async ($, on) => {
@@ -2328,7 +2362,7 @@ test('a command failing again and again, or a file edited again and again, raise
   shouldFail = false
   for (let i = 0; i < 11; i++) await $.tool.call({ tool: 'Edit', file_path: 'C:/repo/app.ts', old_string: 'a', new_string: 'b' } as never)
   await clock.settle()
-  expect(alerts(runs, 'Veo un bucle')).toHaveLength(0)
+  expect(alerts('Veo un bucle')).toHaveLength(0)
   expect(String(hubTip(posts) ?? '')).not.toContain('se está repitiendo')
 })
 
@@ -2348,15 +2382,15 @@ test('a permission left waiting five minutes is insisted on once', async ($, on)
 
   await clock.advance(4 * MINUTE + 50_000)
   await clock.settle()
-  expect(alerts(runs, 'Sigo esperándote')).toHaveLength(0)
+  expect(alerts('Sigo esperándote')).toHaveLength(0)
 
   await clock.advance(12_000)
   await clock.settle()
   await clock.advance(10 * MINUTE)
   await clock.settle()
-  const nudged = alerts(runs, 'Sigo esperándote')
+  const nudged = alerts('Sigo esperándote')
   expect(nudged).toHaveLength(1)
-  expect(nudged[0]!.NARSIL_TEXT).toBe('Sigo esperándote desde hace 5 min: pido permiso para usar Bash.')
+  expect(nudged[0]!.text).toBe('Sigo esperándote desde hace 5 min: pido permiso para usar Bash.')
 })
 
 test('a permission or question answered in time is not insisted on', async ($, on) => {
@@ -2372,7 +2406,7 @@ test('a permission or question answered in time is not insisted on', async ($, o
   await clock.advance(5 * MINUTE)
   await clock.settle()
 
-  expect(alerts(runs, 'Sigo esperándote')).toHaveLength(0)
+  expect(alerts('Sigo esperándote')).toHaveLength(0)
 })
 
 // Half an hour of beats: slow on a busy machine, hence the longer time.
