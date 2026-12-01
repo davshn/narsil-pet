@@ -136,6 +136,18 @@ function ConvertTo-Task($operation, [Type]$type) { $asTask.MakeGenericMethod($ty
 
 $language = Select-Language
 if (-not $language) { Trace 'no speech recognition language installed'; exit 3 }
+# Everyday Spanish that is not "Narsil" and sounds nothing like it.
+$DecoyWords = @(
+  'si', 'no', 'bueno', 'entonces', 'pero', 'ahora', 'vale', 'listo', 'claro',
+  'eso', 'mira', 'oye', 'gracias', 'hola', 'ya', 'porque', 'Claude', 'archivo',
+  'programa', 'mensaje', 'pregunta', 'prueba', 'error', 'vamos', 'tengo',
+  'tiene', 'hacer', 'casa', 'comida', 'todo', 'algo', 'hoy', 'espera', 'dale',
+  'perfecto', 'exacto', 'o sea', 'la verdad', 'no se', 'que pasa', 'como',
+  'donde', 'cuando', 'a ver', 'en serio', 'mucho', 'trabajo', 'nombre',
+  'persona', 'tarde', 'noche', 'dime', 'sabes', 'verdad', 'igual', 'nunca',
+  'siempre'
+)
+
 # A recognizer for "Narsil", ready to listen; null when its grammar does not
 # compile.
 function New-Recognizer {
@@ -144,9 +156,18 @@ function New-Recognizer {
   $words = New-Object 'System.Collections.Generic.List[string]'
   foreach ($word in 'Narsil', 'Nar sil', 'Narcil') { $words.Add($word) }
   $wake = New-Object Windows.Media.SpeechRecognition.SpeechRecognitionListConstraint ($words, 'narsil')
+  # A list recognizer fits every phrase to the nearest item it knows: with
+  # "Narsil" alone, ordinary talk came back as "Narsil". Common words give that
+  # talk somewhere else to land; only the 'narsil' list wakes the ear. Written
+  # without accents (this file is ASCII), so none whose accent moves the stress.
+  $decoys = New-Object 'System.Collections.Generic.List[string]'
+  foreach ($word in $DecoyWords) { $decoys.Add($word) }
+  $other = New-Object Windows.Media.SpeechRecognition.SpeechRecognitionListConstraint ($decoys, 'other')
   # The constraint list reaches PowerShell as a bare COM object: add through
   # its .NET interface.
-  [System.Collections.Generic.ICollection[Windows.Media.SpeechRecognition.ISpeechRecognitionConstraint]].GetMethod('Add').Invoke($made.Constraints, [object[]]@($wake.psobject.BaseObject)) | Out-Null
+  $add = [System.Collections.Generic.ICollection[Windows.Media.SpeechRecognition.ISpeechRecognitionConstraint]].GetMethod('Add')
+  $add.Invoke($made.Constraints, [object[]]@($wake.psobject.BaseObject)) | Out-Null
+  $add.Invoke($made.Constraints, [object[]]@($other.psobject.BaseObject)) | Out-Null
   $compiled = ConvertTo-Task ($made.CompileConstraintsAsync()) ([Windows.Media.SpeechRecognition.SpeechRecognitionCompilationResult])
   $null = $compiled.Wait(-1)
   if ("$($compiled.Result.Status)" -ne 'Success') { Trace "grammar not compiled: $($compiled.Result.Status)"; return $null }
@@ -204,11 +225,12 @@ while ($true) {
       $failures = 0
       $result = $listening.Result
       if ("$($result.Status)" -eq 'Success') { $resets = 0 }
-      if ("$($result.Confidence)" -ne 'Rejected' -and $result.Text -and $result.RawConfidence -ge $minConfidence) {
+      $tag = if ($result.Constraint) { $result.Constraint.Tag } else { '' }
+      if ($tag -eq 'narsil' -and "$($result.Confidence)" -ne 'Rejected' -and $result.Text -and $result.RawConfidence -ge $minConfidence) {
         $heard = 1
         Trace "heard '$($result.Text)' ($($result.Confidence), $([math]::Round($result.RawConfidence, 2)))"
       } elseif ($spoke -or "$($result.Status)" -ne 'Success' -or $result.Text) {
-        Trace "not taken: status $($result.Status), '$($result.Text)' ($($result.Confidence), $([math]::Round($result.RawConfidence, 2)))"
+        Trace "not taken: status $($result.Status), list '$tag', '$($result.Text)' ($($result.Confidence), $([math]::Round($result.RawConfidence, 2)))"
       }
     }
     $listening = $null
