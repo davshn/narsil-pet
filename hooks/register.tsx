@@ -8,6 +8,7 @@ import type { TipKind } from './advice'
 import { MAX_ANSWER, MAX_CALLS, MAX_FAILURES, STEPS_SYSTEM, SYSTEM, describe, emptyContext, forkPrompt, parse, parseSteps, pendingTasks, prompt, remember, stepsPrompt } from './advice'
 import { TONE_COLOR, agentChip, liveRuns } from './agents'
 import { NTFY_URL, PHONE_DAILY, PHONE_KEY, PUSH_KEY, artUrl, countOf, dayOf, fleetText, newTopic, ntfyRow, phoneHelp, phoneMessage, phoneStatus, pushSubscriptionOf, pushTopic, sealedMessage, sealedPayload, watchLimits, watchSessions } from './phone'
+import type { Sealable } from './phone'
 import type { PushSubscription } from './phone'
 import { newKey, seal, unseal } from './seal'
 import { FACE, POSE, STATUS_COLOR, sprite, statusOf } from './sprite'
@@ -582,13 +583,14 @@ async function ntfyAccount($: EngineInterface): Promise<unknown> {
 
 async function postToPhone(
   $: EngineInterface,
-  message: (topic: string, isLast: boolean) => { title?: string; message: string } | Promise<{ title?: string; message: string }>,
+  message: (topic: string, isLast: boolean) => Sealable | Promise<Sealable>,
   force: boolean,
   isAlert = false,
 ): Promise<boolean> {
   const { phoneTopic, isPhoneOn, phoneKey } = await read($, prefs)
   if (!isPhoneOn || !phoneTopic || (!force && !(await isAway($)))) return false
-  const day = dayOf(await $.clock.now())
+  const now = await $.clock.now()
+  const day = dayOf(now)
   const count = countOf(await $.store.get(PHONE_KEY).catch(() => undefined), day)
   if (count.sent >= PHONE_DAILY) return false
   if (isAlert) await renewPush($, phoneTopic, phoneKey)
@@ -598,7 +600,7 @@ async function postToPhone(
     const { ok } = await $.http.fetch(NTFY_URL, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(phoneKey ? sealedMessage(m, await seal(phoneKey, sealedPayload(m))) : m),
+      body: JSON.stringify(phoneKey ? sealedMessage(m, await seal(phoneKey, sealedPayload(m, Math.floor(now / 1000)))) : m),
     })
     if (!ok) return false
   } catch {
@@ -654,8 +656,12 @@ async function phoneCommand($: EngineInterface, arg: string): Promise<string | u
   const rest = words.join(' ')
   if (word !== 'movil' && word !== 'móvil') return undefined
   const save = async (patch: Partial<Prefs>) => {
+    const before = await read($, prefs)
     const saved = await update($, prefs, p => ({ ...p, ...patch }))
     await $.store.set(PREFS_KEY, saved).catch(() => undefined)
+    // A subscription someone left on the old topic, or without the new key,
+    // must not follow you there: the app leaves its own again.
+    if (saved.phoneTopic !== before.phoneTopic || saved.phoneKey !== before.phoneKey) await $.store.set(PUSH_KEY, null).catch(() => undefined)
     return saved
   }
   if (rest === 'off') {

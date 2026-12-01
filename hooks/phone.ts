@@ -145,9 +145,15 @@ export function sealedMessage<M extends { title?: string; message: string }>(m: 
   return { ...m, ...(m.title ? { title: 'Narsil' } : {}), message: sealed }
 }
 
-// What goes inside the seal.
-export function sealedPayload(m: { title?: string; message: string }): string {
-  return JSON.stringify(m.title ? { title: m.title, message: m.message } : { message: m.message })
+export type Sealable = { title?: string; message: string; actions?: unknown; icon?: string; priority?: number; tags?: string[] }
+
+// What goes inside the seal: the text and everything the app acts on (its
+// buttons, icon, priority and tags), so only the key holder can set them,
+// and `at`, when it went (Unix seconds), so an old one cannot pass as new.
+// The outer copies stay for apps that still read them from outside.
+export function sealedPayload(m: Sealable, at: number): string {
+  const { title, message, actions, icon, priority, tags } = m
+  return JSON.stringify({ ...(title ? { title } : {}), message, actions, icon, priority, tags, at })
 }
 
 // --- What the watch reads on the status topic (narsil-watch) ---

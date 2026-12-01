@@ -2772,6 +2772,56 @@ test('/narsil movil clave seals what goes to ntfy.sh; clave off sends it in the 
   expect(String(toPhone(posts)[1]?.message)).toContain('Listo otra vez')
 })
 
+test('with a key, the buttons, icon, priority, tags and the time an alert went are sealed too', async ($, on) => {
+  const store: Record<string, unknown> = {}
+  const posts = phoneEngine(on, store)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await fromPhone($)
+  await $.command.run({ command: 'narsil', args: 'movil', ...BY_PHONE })
+  await $.command.run({ command: 'narsil', args: 'movil clave', ...BY_PHONE })
+  const key = (store.prefs as { phoneKey: string }).phoneKey
+  await finishTurn($, undefined, 'Listo: he cambiado el registro.')
+
+  const alert = toPhone(posts)[0]!
+  const opened = JSON.parse(await unseal(key, String(alert.message)))
+  expect(opened.actions).toEqual([{ action: 'view', label: 'Abrir Claude', url: 'https://claude.ai/code' }])
+  expect(String(opened.icon)).toMatch(/terminado-oscuro\.png$/)
+  expect(opened.priority).toBe(3)
+  expect(opened.tags).toEqual(['white_check_mark'])
+  expect(opened.at).toBe(1000)
+  // the outer copies stay, for an app that still reads them from outside
+  expect(alert.actions).toEqual(opened.actions)
+
+  const status = JSON.parse(await unseal(key, String(toStatus(posts)[0]?.message)))
+  expect(status.at).toBe(1000)
+})
+
+for (const args of ['movil nuevo', 'movil clave', 'movil clave off']) {
+  test(`/narsil ${args} forgets the kept push subscription, so it never follows you to the new topic or key`, async ($, on) => {
+    const prefs = { phoneTopic: 'narsil-0123456789abcdef0123', isPhoneOn: true, phoneKey: newKey() }
+    const store: Record<string, unknown> = { prefs, phonePush: SUB }
+    const posts = phoneEngine(on, store)
+    await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+    await fromPhone($)
+    await $.command.run({ command: 'narsil', args, ...BY_PHONE })
+    expect(store.phonePush ?? null).toBeNull()
+    await finishTurn($)
+    expect(renewalsOf(posts)).toEqual([])
+    expect(toPhone(posts).length).toBe(1)
+  })
+}
+
+test('turning the alerts on again with the same topic keeps the push subscription', async ($, on) => {
+  const topic = 'narsil-0123456789abcdef0123'
+  const store: Record<string, unknown> = { prefs: { phoneTopic: topic, isPhoneOn: false }, phonePush: SUB }
+  const posts = phoneEngine(on, store)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await fromPhone($)
+  await $.command.run({ command: 'narsil', args: 'movil on', ...BY_PHONE })
+  await finishTurn($)
+  expect(renewalsOf(posts)).toEqual([{ ...SUB, topics: [topic] }])
+})
+
 test('the phone gets nothing until /narsil movil is turned on', async ($, on) => {
   const posts = phoneEngine(on)
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
