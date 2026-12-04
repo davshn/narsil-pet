@@ -9,13 +9,13 @@
 >
 > A free workshop, in English, Spanish, Italian, French, and Brazilian Portuguese, that teaches step by step how to build Claude Code mods like Narsil and [Narsil Check](https://github.com/davshn/narsil-check), and how to build a Narsil desk bot with a body: an ESP32-P4 touch screen in the belly and a holographic ESP32-S3 head, which talks through Xiaozhi and Claude on your own server and shows your GitHub pull requests and the Narsil status. No sign-up, no analytics, and it never asks for tokens or keys.
 
-Narsil is a chibi sea serpent that lives above the Claude Code prompt and shows you at a glance what Claude is doing: whether it is working, waiting for your answer, done, or whether something failed. She alerts you with her voice when you are needed, gives you tips about the work in progress, and keeps an eye on context use and your usage limits.
+Narsil is a chibi sea serpent that lives above the Claude Code prompt and shows you at a glance what Claude is doing: whether it is working, waiting for your answer, done, or whether something failed. She alerts you when you are needed, gives you tips about the work in progress, and keeps an eye on context use and your usage limits.
 
 Her name comes from the reforged sword in *The Lord of the Rings*: Narsil is here to cut bugs.
 
 It is an **open source** Claude Code mod, released under the [GPL v3](#license) license.
 
-> **Language note:** Narsil's interface, commands, and voice are in Spanish. This README keeps those labels as they appear on screen, with their English meaning next to them.
+> **Language note:** Narsil's interface and commands are in Spanish. This README keeps those labels as they appear on screen, with their English meaning next to them.
 
 ## Contents
 
@@ -59,19 +59,8 @@ When Narsil suggests next steps ("➜ ¿Y ahora?", *what now?*, under their own 
 
 To bring them together, each conversation sends its state to a small local server (the hub), which starts with the first conversation and stops on its own once no conversation is open. It opens no window: everything shows in the band.
 
-### Voice and alerts
-Narsil tells you out loud, in Spanish, when she starts working on your prompt, when a turn ends, when a question or a permission is waiting for you, and when a turn fails. Each time she picks one of several phrases at random, so she does not always repeat the same one. In the desktop app, a turn that ends with a question in the next-step box alerts you as a question, with that question. Narsil shows no notification of her own: if Claude Code's notifications are turned on, the alert also arrives as one of them.
-
-### Saying "Narsil" to dictate (Windows, and macOS in testing)
-With `/narsil escucha on`, say "Narsil" while the Claude window is in front: she starts Claude's dictation (Ctrl+D) in that conversation. Dictate your message; about 2 seconds after you stop talking she stops the dictation and sends it with Enter. With another app in front she presses nothing, and she presses no Enter if you switched away. If you say nothing, or keep dictating for 2 minutes, she stops the dictation without sending it. While you dictate, "Narsil" inside your message is not taken as the word.
-
-It is off by default, since it keeps the microphone open. Recognition is Windows' own speech recognizer (the one behind Windows' speech features), on your computer: no audio leaves it. Say "Narsil" on its own, then dictate once Claude's dictation has started. It listens in Spanish when Windows has Spanish speech recognition, which is what a Spanish speaker needs: the English recognizer does not catch "Narsil" said the Spanish way. To add it: Settings → Time & language → Language & region → Add a language → Spanish (Mexico) or Spanish (Spain), with Speech recognition ticked. Some regional Spanish variants come without speech recognition. It reads the default microphone (Settings → System → Sound → Input) and tells talking from silence against that mic's own noise, so quiet headsets work too. One listener serves every open conversation, so the word presses Ctrl+D once. Turn it off with `/narsil escucha off`.
-
-When a message reached Claude this way, Narsil answers aloud at the end of that turn. She says a short summary of what was done and where it stands, ending with Claude's question if there is one, so you can reply by voice. Once she has finished speaking, she opens Claude's dictation again by herself: just answer, and about 2 seconds of silence sends it. If you say nothing within about 5 seconds, she closes it without sending. It opens only if you have stayed in the Claude window since your message went. Narsil cannot tell which conversation the window shows, so it opens in the one in front. Haiku writes the summary from Claude's final answer, and she always says it in whole sentences. If Haiku does not answer, she reads the answer's first sentence and its closing question. This summary replaces her usual end-of-turn line. Typed messages keep that line. With her voice off (`/narsil silencio`) she says nothing.
-
-If Claude needs you in the middle of such a turn, Narsil explains it aloud instead of her usual "te necesito". She says a question with its choices, and then opens the dictation so you can answer. She says what a plan or a permission is about, and you approve those on screen. If the turn ends while work still runs in the background, she says where things stand but does not open the dictation, since Claude is not done. When that work ends and Claude finishes, she gives the summary and opens it then. A message you type in between ends these spoken answers.
-
-**On macOS it is experimental: it has not been run on a Mac yet.** The hub builds a small listener in Swift the first time you turn the ear on. That needs Xcode's command line tools (`xcode-select --install`), and the build takes a minute or so. It uses macOS's own speech recognition, on the device when your language allows it, in Spanish when macOS has it. macOS asks for permission to use the microphone and speech recognition. Pressing the dictation keys also needs Accessibility (System Settings → Privacy & Security → Accessibility). macOS likely asks these for the app that started the listener, Claude, rather than for Narsil. Which keys start Claude's dictation on a Mac is not confirmed: Narsil presses Ctrl+D, as on Windows. If your Mac uses others, start the hub with `NARSIL_DICTATE_KEY` set to them, for example `cmd+d`. The hub passes it to the listener. Caps Lock cannot be used: macOS does not take it as a pressed key.
+### Alerts
+Narsil alerts you when a turn ends, when a question or a permission is waiting for you, and when a turn fails. In the desktop app, a turn that ends with a question in the next-step box alerts you as a question, with that question. Narsil shows no notification of her own: the alert arrives as one of Claude Code's notifications, if they are turned on, and on your phone with `/narsil movil`. She does not speak and does not use the microphone.
 
 ### Tips
 Tips about the work in progress, generated with Haiku (medium effort): when a turn ends, after several failures in a row, or during a very long turn. The end-of-turn tip reads the diff of what was done (or the last commit, if it was already saved) and comments on a design decision: why it was done that way, what the alternative was and what is gained or lost, or how to improve that feature. No routine checks like "run the tests" or "check the push"; after several failures, on the other hand, the tip is about debugging. It is asked to mention something concrete and not to make up data. `/narsil consejo profundo` analyzes the whole conversation. The frequencies are configurable and never slow Claude down.
@@ -104,10 +93,10 @@ Each subagent appears as a small serpent with its task, in the band:
 - **The model it runs on** and **how long it has been running** ("🐍🔍 Explorar el overlay · Haiku 4.5 · 4 min"). If it goes 5 minutes without using any tool, it turns yellow with "sin actividad" (*no activity*): it may be stuck.
 - **How it ended**, for a few seconds: "✓ … · terminado en 1 min 20 s" (*finished*), "✗ … · falló" (*failed*), or "■ … · detenido" (*stopped*).
 
-If the subagent ran in the background, Narsil also alerts you by voice when it finishes.
+If the subagent ran in the background, Narsil also alerts you when it finishes.
 
 ### Waiting permissions
-If a permission, a question, or a plan has been waiting for your answer for 5 minutes, Narsil insists once, by voice.
+If a permission, a question, or a plan has been waiting for your answer for 5 minutes, Narsil insists once.
 
 ### Experience
 Narsil gains experience from the work: 10 XP for each finished turn, 5 each time the tests pass, and 3 for each subagent that finishes well. Level 1 to 2 takes 100 XP, 2 to 3 another 200, and so on. The level ("⭐ Nivel 3 · 120/300 XP") appears in the band, and Narsil celebrates each new level. Experience is kept between sessions and every open conversation adds to it.
@@ -115,7 +104,7 @@ Narsil gains experience from the work: 10 XP for each finished turn, 5 each time
 With the levels, Narsil grows. She goes through five stages: the hatchling (levels 1 to 4) and stages 2 (from level 5), 3 (from 10), 4 (from 20), and 5 (from 35). Each new level is celebrated with a golden glow, rings, stars, and the level number; each new stage, with a flash and rays of light while she grows to her new size. `/narsil nivel` shows her level and stage.
 
 ### Quiet mode
-If Narsil is too much for you, `/narsil discreto` quiets her: no voice, no alerts when a turn ends, and no automatic tips or next steps. She still alerts you, silently, when you are needed or there is an error, and the band still shows what she is doing. `/narsil normal` brings everything back as you had it.
+If Narsil is too much for you, `/narsil discreto` quiets her: no alerts when a turn ends, and no automatic tips or next steps. She still alerts you, silently, when you are needed or there is an error, and the band still shows what she is doing. `/narsil normal` brings everything back as you had it.
 
 ### Phone and watch alerts
 When you work away from your computer with Remote Control, `/narsil movil` sends to your phone what needs you: when a conversation finishes, needs you, or fails. It only sends while your last message, in any conversation, came from Remote Control (the phone or the web): that way the conversations you started on the desktop alert you too. As soon as you write on the desktop again, in any of them, it stops sending. Each alert ends with the list of all open conversations and their state ("Conversaciones: ● web · ERROR ● api · TRABAJANDO"). The alerts go to a private [ntfy.sh](https://ntfy.sh) topic that the command creates with a random name. To get them as notifications, install [Narsil for Android](#narsil-for-android) and write the topic in its settings, or subscribe to the topic in the ntfy app. Either way they arrive with Narsil in her current stage and the alert's pose; a Wear OS watch shows them too. Narsil sends at most 200 a day across all conversations, under ntfy.sh's 250 free ones, and tells you which one is the last of the day. Anyone who knows the topic name can read the alerts: `/narsil movil nuevo` creates another one. In quiet mode only what needs you gets through.
@@ -165,7 +154,7 @@ You need [Claude Code](https://claude.com/claude-code). Inside Claude Code, run:
 /plugin install narsil-pet@narsil
 ```
 
-Narsil appears above the prompt in the next conversation. To check that the voice and the alerts work, run `/narsil prueba`.
+Narsil appears above the prompt in the next conversation. To check that the alerts work, run `/narsil prueba`.
 
 To update to the latest version:
 
@@ -183,15 +172,14 @@ On Windows and macOS, the list of open conversations needs [Node.js](https://nod
 | `/narsil` | Shows the current settings and the help. |
 | `/narsil estado` | Says what Narsil is doing, how many conversations are open, and on which surfaces she is drawn. |
 | `/narsil ocultar` · `mostrar` | Hides or shows the band. |
-| `/narsil silencio` · `voz` | Turns the voice off or on. |
+
 | `/narsil discreto` · `normal` | Turns quiet mode on or off. |
-| `/narsil prueba` | Sends a test alert, with voice. |
-| `/narsil escucha on` · `off` | Saying "Narsil" with Claude in front starts its dictation, and a silence sends it. At the end of that turn Narsil says a short summary and opens the dictation again for your answer (Windows; macOS in testing). |
+| `/narsil prueba` | Sends a test alert. |
 | `/narsil consejo` | Asks for a tip now. |
 | `/narsil consejo profundo` | Asks for a tip that analyzes the whole conversation. |
 | `/narsil consejos on` · `off` | Turns automatic tips on or off. |
 | `/narsil consejos cada <min>` | At most one automatic tip every that many minutes (30 by default; two of the same kind in a row wait twice as long). |
-| `/narsil consejos voz` | Says the end-of-turn tips out loud, or not. |
+
 | `/narsil pasos on` · `off` | Turns the next steps after each turn on or off. |
 | `/narsil cache` | Says how long the prompt cache lasts; `/narsil cache <min>` sets it and `/narsil cache auto` works it out from your account. |
 | `/narsil nivel` | Shows Narsil's level and experience, and how she earns it. |
@@ -200,14 +188,14 @@ On Windows and macOS, the list of open conversations needs [Node.js](https://nod
 
 ## Supported systems
 
-The band, its animations, the tips, and the usage bars work wherever Claude Code draws them: terminal, desktop app, VS Code, and mobile app. The voice, the alerts, and the hub run on the computer where the session runs:
+The band, its animations, the tips, and the usage bars work wherever Claude Code draws them: terminal, desktop app, VS Code, and mobile app. The alerts and the hub run on the computer where the session runs:
 
 | | Windows | macOS | Others |
 | --- | --- | --- | --- |
-| Voice | A Windows Spanish voice, Latin American if there is one (for example Sabina, from Mexico) | `say`, with Paulina or another Latin American voice if installed, otherwise Mónica | Claude Code's voice |
+
 | Alerts | Claude Code's, if turned on | Claude Code's, if turned on | Claude Code's, if turned on |
 | Other conversations in the band | Yes, with Node.js | Yes, with Node.js | Only this one |
-| Saying "Narsil" to dictate | Yes, with Node.js | Experimental, untested: Node.js and Xcode's command line tools | No |
+
 
 ## Other Narsil mods
 
@@ -251,7 +239,7 @@ You sign in to Claude once, with your email: Google and Apple do not allow signi
 | **Narsil Check** | Upgrades, vulnerabilities, and pending tasks | Everything | Upgrades, vulnerabilities, and pending tasks | Upgrades, vulnerabilities, and pending tasks (no field to add tasks) |
 | **Narsil Skin** | No | Yes, in the Code tab, on Windows and macOS | No | No |
 
-Narsil's voice, alerts, and hub also depend on the computer's system (see [Supported systems](#supported-systems)). In Narsil Check, the environment, connectors, remote control, Auto-fix, and the PR's CI are read from the desktop app's own servers, so they only appear there. Narsil Skin paints the themes with an extension inside the desktop app, so it does nothing on other surfaces and does not work on Linux yet.
+Narsil's alerts and hub also depend on the computer's system (see [Supported systems](#supported-systems)). In Narsil Check, the environment, connectors, remote control, Auto-fix, and the PR's CI are read from the desktop app's own servers, so they only appear there. Narsil Skin paints the themes with an extension inside the desktop app, so it does nothing on other surfaces and does not work on Linux yet.
 
 ## Development
 
@@ -261,23 +249,19 @@ Narsil is open source and contributions are welcome: open an issue or a pull req
 claude plugin validate .claude-plugin/plugin.json
 claude plugin test .
 node tests/overlay-server.check.cjs
-node tests/ear.check.cjs
-node tests/listener.check.cjs
 ```
 
-The `overlay-server` check verifies who can use the hub: only the mod (with its token), and only on its local address, so no website you visit can read or change the conversations. It also checks that the hub opens no window, and that only the mod turns the ear on or off. The `ear` check verifies when hearing "Narsil" starts the dictation, when a silence stops and sends it, and when the dictation opens again by itself after Narsil has said the answer.
-
-To see what the listener hears and presses, start the hub with `NARSIL_LOG` set to a file path. The hub passes its environment to the listener, which then writes each word it takes or rejects, and each key it presses. Besides "Narsil", the Windows listener knows a list of everyday Spanish words, so ordinary talk lands on them instead of waking it: a phrase is taken only when it matches the "narsil" list, and the log names the list each rejected phrase matched. The listener also reads `NARSIL_LANG`, the recognition language (for example `es-MX`; Spanish by default when installed), and `NARSIL_CONFIDENCE`, the least raw confidence for "Narsil", from 0 to 1 (0 by default, Windows only). On macOS it reads `NARSIL_DICTATE_KEY` too. The `listener` check verifies which listener the hub starts on each system. On macOS, `listen-mac.sh` builds `listen-mac.swift` into `~/Library/Caches/narsil-pet` and runs it. `listen-mac.plist` holds the texts macOS shows when it asks for the microphone and speech recognition.
+The `overlay-server` check verifies who can use the hub: only the mod (with its token), and only on its local address, so no website you visit can read or change the conversations. It also checks that the hub opens no window and starts no microphone listener.
 
 - `hooks/register.tsx`: the mod's hooks (states, alerts, tips, usage, reactions).
-- `hooks/words.ts`: how Narsil says things (state names, headlines, phrases, dangerous and test commands).
+- `hooks/words.ts`: how Narsil says things on screen (state names, headlines, dangerous and test commands).
 - `hooks/phone.ts`: the phone alerts (the ntfy.sh message with its icon, the topic, and the daily count), and the state the [Narsil Watch](https://github.com/davshn/narsil-watch) reads (Claude's limits and the open conversations).
 - `hooks/fleet.ts`: all conversations as a list: the order by importance, the band's pages, and which one is open.
 - `hooks/tasks.ts`: a conversation's task list, as `TodoWrite`, `TaskCreate`/`TaskUpdate`, and the desktop app's plan leave it.
-- `hooks/voice.ts`: the spoken answer to a message sent by voice (what Haiku is asked, whole sentences only, and what she reads when Haiku does not answer).
+
 - `hooks/seal.ts`: the `/narsil movil clave` encryption (HMAC-SHA256 in counter mode, with a tag).
 - `hooks/sprite.ts`: Narsil's animations.
-- `overlay/`: the hub (`server.cjs`, the local server the conversations share), the ear (`ear.cjs`, which decides the keys; `listener.cjs`, which picks the listener; `listen.ps1`, the Windows listener; and `listen-mac.swift`, the macOS one) and the Windows and macOS scripts for the voice. `speak.ps1` tells the hub when it has finished a spoken answer, so the dictation opens only then.
+- `overlay/`: the hub (`server.cjs`, the local server the conversations share) and `start.sh`, which starts it on macOS.
 - `tests/`: the tests.
 
 The drawings in `hooks/art.ts` and `hooks/art/` are generated from `assets/raw` with `tools/build-art.ps1`. The hatchling is in `assets/raw/<pose>-<claro|oscuro>.png`, and each later stage has its own folder, `assets/raw/etapa2` to `assets/raw/etapa5`, with the same names. If a stage is missing a pose, its `base` pose is used. If it is missing all of them in a theme, the previous stage is used. The animations in this README are generated with `node tools/build-readme-art.mjs`.

@@ -49,7 +49,7 @@ check('another host name (a page rebound to this address) is refused everywhere'
   }
   const ping = await request('GET', '/ping', { host: `localhost:${port}` })
   assert.equal(ping.status, 200)
-  assert.equal(ping.text, 'narsil 9', 'the protocol the mod checks')
+  assert.equal(ping.text, 'narsil 10', 'the protocol the mod checks')
 })
 
 check('the window, its page and its pictures are gone', async () => {
@@ -119,46 +119,12 @@ function rawRequest(target) {
   })
 }
 
-check('the ear turns on and off for the mod alone, starting and stopping one listener', async () => {
-  assert.equal((await request('POST', '/ear?on=1')).status, 403, 'without the token')
-  assert.equal((await request('GET', '/ear/tick?voice=0&heard=1&claude=1')).status, 403, 'a tick without the token')
+check('the hub has no ear: no microphone listener is started, and its old paths are gone', async () => {
   started.length = 0
-  assert.equal((await request('POST', '/ear?on=1', { headers: MOD })).status, 204)
-  assert.equal((await request('POST', '/ear?on=1', { headers: MOD })).status, 204)
-  if (process.platform === 'win32') {
-    assert.equal(started.length, 1, 'one listener, however often it is turned on')
-    const [command, args, options] = started[0]
-    assert.equal(command, 'powershell.exe')
-    assert.ok(String(args.at(-1)).endsWith('listen.ps1'), 'the listener script')
-    assert.equal(options.env.NARSIL_TOKEN, 'mod-token')
-    assert.equal(options.env.NARSIL_PORT, String(port))
+  for (const [method, url] of [['POST', '/ear?on=1'], ['GET', '/ear/tick?voice=0&heard=1&claude=1'], ['GET', '/ear/sent'], ['POST', '/ear/follow']]) {
+    assert.equal((await request(method, url, { headers: MOD })).status, 404, `${method} ${url}`)
   }
-  assert.equal((await request('POST', '/ear?on=0', { headers: MOD })).status, 204)
-  if (process.platform === 'win32') assert.equal(killed, 1, 'the listener is stopped')
-  assert.equal((await request('GET', '/ear/tick?voice=0&heard=1&claude=1', { headers: MOD })).text, 'quit', 'a listener left running is told to quit')
-})
-
-check("the listener's ticks are answered with the keys to press", async () => {
-  await request('POST', '/ear?on=1', { headers: MOD })
-  const tick = query => request('GET', `/ear/tick?${query}`, { headers: MOD })
-  assert.equal((await tick('voice=0&heard=0&claude=1')).text, '')
-  assert.equal((await tick('voice=0&heard=1&claude=1')).text, 'ctrl+d')
-  assert.equal((await tick('voice=1&heard=1&claude=1')).text, '', '"Narsil" while dictating')
-  // you talk, then a silence: the dictation stops (it would wait 5 s for a first word if talking were not counted)
-  await wait(2100)
-  assert.equal((await tick('voice=0&heard=0&claude=1')).text, 'ctrl+d', 'a silence after you talked')
-  // the text lands, then Enter sends it: the hub remembers when, for the mod
-  assert.equal((await request('GET', '/ear/sent')).status, 403, 'when it sent, without the token')
-  assert.equal((await request('GET', '/ear/sent', { headers: MOD })).text, 'none', 'nothing sent yet')
-  await wait(1100)
-  assert.equal((await tick('voice=0&heard=0&claude=1')).text, 'enter')
-  const since = Number((await request('GET', '/ear/sent', { headers: MOD })).text)
-  assert.ok(since >= 0 && since < 1000, `sent ${since} ms ago`)
-  // Narsil has said the answer aloud: the dictation opens again by itself
-  assert.equal((await request('POST', '/ear/follow')).status, 403, 'the answer said, without the token')
-  assert.equal((await request('POST', '/ear/follow', { headers: MOD })).status, 204)
-  assert.equal((await tick('voice=0&heard=0&claude=1')).text, 'ctrl+d', 'the dictation opens for your answer')
-  await request('POST', '/ear?on=0', { headers: MOD })
+  assert.equal(started.length, 0, 'nothing started')
 })
 
 check('the mod expects the protocol this hub answers, or it would take it for an older one', async () => {
@@ -173,7 +139,7 @@ check('a request path no URL can be made of is refused, and the server keeps ans
     assert.match(reply, /^HTTP\/1\.1 400 /, `GET ${target}`)
   }
   await wait(50)
-  assert.equal((await request('GET', '/ping')).text, 'narsil 9')
+  assert.equal((await request('GET', '/ping')).text, 'narsil 10')
 })
 
 ;(async () => {

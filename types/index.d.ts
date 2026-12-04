@@ -20,22 +20,17 @@ export type Pet = { mood: Mood; line: string; detail: string }
 
 export type Prefs = {
   isHidden: boolean
-  isMuted: boolean
-  // Narsil's tips: on or off, at most one automatic tip every so many
-  // minutes, and whether the turn-finished ones are spoken.
+  // Narsil's tips: on or off, and at most one automatic tip every so many
+  // minutes.
   isAdviceOn: boolean
   adviceEveryMinutes: number
-  isAdviceSpoken: boolean
   // The next steps offered a few minutes after a turn, on or off; how long
   // the prompt cache lasts, in minutes (null: 60 on a plan, 5 off one).
   isNextStepsOn: boolean
   cacheMinutes: number | null
-  // Quiet mode: no voice, no turn-finished alerts, no automatic tips or next
+  // Quiet mode: no turn-finished alerts, no automatic tips or next
   // steps; a question or an error still tells you. Leaves the rest as it was.
   isQuiet: boolean
-  // The ear (Windows): saying "Narsil" with Claude in front starts its
-  // dictation, and a silence sends what you said (/narsil escucha on|off).
-  isListening: boolean
   // The phone: the private ntfy.sh topic its notifications go to (null until
   // /narsil movil makes one), and whether they go.
   phoneTopic: string | null

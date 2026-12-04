@@ -6,8 +6,7 @@ import { STEPS_SYSTEM, SYSTEM, ends, parse, parseSteps } from '../hooks/advice'
 import { agentChip, modelLabel } from '../hooks/agents'
 import { emptyStats, isClaudesCall, summaryText } from '../hooks/watch'
 import { levelOf, stageOf, xpLabel, xpOf } from '../hooks/xp'
-import { VOICE, say } from '../hooks/words'
-import { ASK_SYSTEM, SPOKEN_SYSTEM } from '../hooks/voice'
+
 import { ART } from '../hooks/art'
 import { ANIMATED } from '../hooks/art/animated'
 import { sprite } from '../hooks/sprite'
@@ -55,7 +54,6 @@ function engine(
     files = {},
     fleet = [],
     hub,
-    earSent = 'none',
     notify = 'sent',
   }: {
     hasClock?: boolean
@@ -80,8 +78,6 @@ function engine(
     // the hub's ping answer, which a test may change; '' once /quit closed it
     // (pushes then fail), this version's again once the mod starts one
     hub?: { ping: string; quits?: number }
-    // what the hub answers /ear/sent: the ms since the ear last sent a message
-    earSent?: string | (() => string)
     // Claude Code's notification: shown, turned off, or no channel at all
     notify?: 'sent' | 'off' | 'none'
   } = {},
@@ -120,10 +116,7 @@ function engine(
       const message = await pushReply()
       return { value: { status: 200, ok: true, headers: {}, text: message ? `${JSON.stringify({ event: 'message', message })}\n` : '' } }
     }
-    if (e.url.endsWith('/ear/sent')) {
-      const isTrusted = e.init?.headers?.['x-narsil-token'] === 'secret-token'
-      return { value: { status: isTrusted ? 200 : 403, ok: isTrusted, headers: {}, text: isTrusted ? (typeof earSent === 'function' ? earSent() : earSent) : '' } }
-    }
+
     if (hub && e.url.endsWith('/ping')) return { value: { status: hub.ping ? 200 : 503, ok: Boolean(hub.ping), headers: {}, text: hub.ping } }
     if (hub && e.url.endsWith('/quit')) {
       hub.ping = ''
@@ -154,7 +147,7 @@ function engine(
     // the hub, started through PowerShell or start.sh
     if (e.init?.env?.NARSIL_SERVER || String(e.argv[1]).endsWith('/overlay/start.sh')) {
       isUp = true
-      if (hub) hub.ping = 'narsil 9'
+      if (hub) hub.ping = 'narsil 10'
     }
     const stdout = e.argv[0] === 'uname' ? `${uname}\n` : e.argv[0] === 'git' ? git(e.argv.slice(1).filter(a => a !== '--no-pager')) : ''
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
@@ -623,7 +616,6 @@ async function tipEngine(
     stateReply,
     git,
     files,
-    earSent,
   }: {
     store?: Record<string, unknown>
     hasTools?: boolean
@@ -635,10 +627,9 @@ async function tipEngine(
     stateReply?: (body: Record<string, unknown>) => string
     git?: (args: readonly string[]) => string
     files?: Record<string, string>
-    earSent?: string | (() => string)
   } = {},
 ) {
-  const posts = engine(on, null, { hasClock: false, store, os, runs, stateReply, git, files, earSent })
+  const posts = engine(on, null, { hasClock: false, store, os, runs, stateReply, git, files })
   const clock = mock.clock(on, { now: 1_000_000 })
   if (hasTools) on('tool.call', () => ({ result: {} }))
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
@@ -917,7 +908,6 @@ test('/narsil discreto keeps her quiet, and /narsil normal brings everything bac
   const asked = model(on)
   const runs: Ran[] = []
   const { clock } = await tipEngine($, on, { os: 'mac', runs, store: noWindow(), hasSteps: true })
-  const spoken = () => runs.filter(r => scriptOf(r).endsWith('/overlay/speak.sh')).map(r => r.env.NARSIL_TEXT)
   const toasts = () => notices().map(t => t.title)
 
   const quiet = await $.command.run({ command: 'narsil', args: 'discreto', ...TYPED })
@@ -926,21 +916,18 @@ test('/narsil discreto keeps her quiet, and /narsil normal brings everything bac
   await clock.settle()
   await clock.advance(11 * MINUTE)
   await clock.settle()
-  // no voice, no "done" alert, no automatic tip, no next steps
-  expect(spoken()).toEqual([])
+  // no "done" alert, no automatic tip, no next steps
   expect(toasts()).toEqual([])
   expect(asked.length).toBe(0)
   // what needs you still reaches you, silently
   await $.tool.call({ tool: 'AskUserQuestion', questions: [] } as never)
   expect(toasts()).toEqual(['Narsil · Te necesito'])
-  expect(spoken()).toEqual([])
   const status = await $.command.run({ command: 'narsil', args: '', ...TYPED })
   expect(JSON.stringify(status)).toContain('Modo discreto activado')
 
   await $.command.run({ command: 'narsil', args: 'normal', ...TYPED })
   await finishTurn($)
   await clock.settle()
-  expect(spoken().some(t => VOICE.done.includes(String(t)))).toBe(true)
   expect(toasts()).toContain('Narsil · He terminado')
   expect(asked.length).toBeGreaterThan(0)
 })
@@ -950,7 +937,7 @@ test('prefs stored before tips existed get the tip defaults', async ($, on) => {
 
   const answer = await $.command.run({ command: 'narsil', args: '', ...TYPED })
 
-  expect(JSON.stringify(answer)).toContain('la voz apagada')
+  expect(JSON.stringify(answer)).toContain('Narsil está visible.')
   expect(JSON.stringify(answer)).toContain('Consejos activados (como mucho uno cada 30 min)')
 })
 
@@ -1468,10 +1455,10 @@ test('in the light theme the glow and halo are fainter, so her pale body keeps i
   expect(halos.filter(h => h.includes('fill-opacity=".55"')).length).toBe(1)
 })
 
-// --- Each system's own voice, notifications and hub ---
+// --- Each system's own notifications and hub ---
 
 // A fresh store each time: the test engine keeps what the mod writes to it.
-const noWindow = () => ({ prefs: { isHidden: false, isMuted: false } })
+const noWindow = () => ({ prefs: { isHidden: false } })
 const scriptOf = (r: Ran) => r.env.NARSIL_SCRIPT ?? ''
 // The notifications the mod asked Claude Code for ($.ui.notify), this test's
 // alone: engine() empties the list. The mod shows none of its own.
@@ -1480,72 +1467,17 @@ function notices(): { title: string; text: string }[] {
   return notified.map(e => ({ title: String(e.title), text: String(e.text) }))
 }
 
-test('on macOS Narsil speaks with her own script, detached, and notifies through Claude Code, never PowerShell', async ($, on) => {
+test('on macOS Narsil notifies through Claude Code and runs no script of her own for it, never PowerShell', async ($, on) => {
   const runs: Ran[] = []
   engine(on, null, { os: 'mac', runs, store: noWindow() })
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
 
-  await $.command.run({ command: 'narsil', args: 'prueba', ...TYPED })
+  const answer = await $.command.run({ command: 'narsil', args: 'prueba', ...TYPED })
 
-  const launched = runs.filter(r => r.argv[0] === '/bin/sh' && r.argv[1] === '-c')
-  for (const r of launched) {
-    expect(r.argv[2]).toBe('nohup /bin/sh "$NARSIL_SCRIPT" </dev/null >/dev/null 2>&1 &')
-  }
-  const voice = launched.find(r => scriptOf(r).endsWith('/overlay/speak.sh'))
-  expect(voice?.env.NARSIL_TEXT).toBe('Hola, soy Narsil. Así sonaré cuando termine.')
-  expect(launched.map(scriptOf).filter(s => !s.endsWith('/overlay/speak.sh'))).toEqual([])
+  expect(answer.text).toBe('Narsil: prueba de aviso lanzada.')
   expect(notices()).toEqual([{ title: 'Narsil · Así te avisaré', text: 'Esta es una prueba del aviso.' }])
+  expect(runs.filter(r => r.argv[0] === '/bin/sh' && r.argv[1] === '-c')).toEqual([])
   expect(runs.some(r => r.argv[0] === 'powershell.exe')).toBe(false)
-})
-
-test('Narsil speaks of herself in the first person', async ($, on) => {
-  const runs: Ran[] = []
-  engine(on, null, { os: 'mac', runs, store: noWindow() })
-  let shouldFail = false
-  on('tool.call', () => (shouldFail ? { isError: true, result: 'boom', text: 'boom' } : { result: {} }))
-  on('turn.start', (_, e) => ({ turnId: e.turnId }))
-  on('turn.complete', (_, e) => ({ text: e.answer }))
-  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
-  const spoken = () => runs.filter(r => scriptOf(r).endsWith('/overlay/speak.sh')).map(r => r.env.NARSIL_TEXT)
-
-  await finishTurn($)
-  // a turn begins aloud, and ends aloud, each in one of several phrases
-  expect(VOICE.start).toContain(spoken()[0])
-  expect(VOICE.done).toContain(spoken().at(-1))
-
-  await $.turn.start({ text: 'otra', turnId: 'err' })
-  await $.turn.complete({ reason: 'error', answer: '', durationMs: 1000, isAborted: false, turnId: 'err', error: 'api' } as never)
-  expect(VOICE.error).toContain(spoken().at(-1))
-
-  await $.tool.call({ tool: 'AskUserQuestion', questions: [] } as never)
-  expect(VOICE.question).toContain(spoken().at(-1))
-
-  shouldFail = true
-  for (let i = 0; i < 5; i++) await $.tool.call({ tool: 'Bash', command: 'npm test' }).catch(() => undefined)
-  // no loop alert any more
-  expect(spoken()).not.toContain('Creo que esto se está repitiendo.')
-  expect(spoken().some(t => String(t).includes('Narsil'))).toBe(false)
-})
-
-test('each moment Narsil speaks has several phrases, so she does not always say the same', () => {
-  for (const [moment, phrases] of Object.entries(VOICE)) {
-    expect([moment, phrases.length >= 4]).toEqual([moment, true])
-    expect(new Set(phrases).size).toBe(phrases.length)
-  }
-  const said = new Set(Array.from({ length: 200 }, () => say('start')))
-  expect(said.size).toBeGreaterThan(1)
-})
-
-test('what Narsil says is neutral Latin American Spanish: no Spain-only words, the simple past', () => {
-  const SPAIN_ONLY = /\b(vale|vaya|vosotros|os|ordenador|tío|tía|guay|coger|móvil|vale la pena)\b/i
-  // "ya terminé", not "he terminado"
-  const PRESENT_PERFECT = /\b(he|has|ha|hemos|han)\s+\p{L}+(ado|ido)\b/iu
-  for (const phrase of Object.values(VOICE).flat()) {
-    expect([phrase, SPAIN_ONLY.test(phrase)]).toEqual([phrase, false])
-    expect([phrase, PRESENT_PERFECT.test(phrase)]).toEqual([phrase, false])
-    // she speaks of herself in the first person, never by name
-    expect(phrase.includes('Narsil')).toBe(false)
-  }
 })
 
 test('on macOS the hub starts through start.sh with the overlay token, and no browser', async ($, on) => {
@@ -1559,6 +1491,8 @@ test('on macOS the hub starts through start.sh with the overlay token, and no br
   expect(start?.env.NARSIL_TOKEN).toBe('secret-token')
   expect(start?.env.NARSIL_PORT).toBe('47190')
   expect(start?.env.NARSIL_WINDOW).toBeUndefined()
+  // the hub has no ear to start with
+  expect(start?.env.NARSIL_EAR).toBeUndefined()
 })
 
 test('with the hub down, the heartbeat starts it again, and a question still goes as a notification', async ($, on) => {
@@ -1590,7 +1524,7 @@ test('an older hub left running (one that still opened the window) is closed and
   expect(posts.some(p => p.url.endsWith('/state'))).toBe(true)
 })
 
-test('on Windows Narsil speaks and starts the hub through PowerShell, and notifies through Claude Code', async ($, on) => {
+test('on Windows Narsil starts the hub through PowerShell, and notifies through Claude Code', async ($, on) => {
   const runs: Ran[] = []
   engine(on, null, { os: 'windows', runs, store: noWindow(), hasClock: false })
   const clock = mock.clock(on, { now: 1_000_000 })
@@ -1600,7 +1534,7 @@ test('on Windows Narsil speaks and starts the hub through PowerShell, and notifi
   await clock.advance(2000)
 
   const powershell = runs.filter(r => r.argv[0] === 'powershell.exe')
-  expect(powershell.some(r => scriptOf(r).endsWith('\\overlay\\speak.ps1'))).toBe(true)
+  expect(powershell.some(r => scriptOf(r) !== '')).toBe(false)
   expect(notices().map(t => t.title)).toEqual(['Narsil · Así te avisaré'])
   expect(powershell.some(r => String(r.env.NARSIL_SERVER).endsWith('\\overlay\\server.cjs'))).toBe(true)
   expect(powershell.some(r => /toast/.test(scriptOf(r)))).toBe(false)
@@ -1608,7 +1542,7 @@ test('on Windows Narsil speaks and starts the hub through PowerShell, and notifi
 })
 
 // What the mod runs for /narsil prueba on Windows when Claude Code's
-// notification is `notify`: only the voice, never a notification of its own.
+// notification is `notify`: nothing, never a notification of its own.
 async function testAlertScripts($: Engine, on: On, notify: 'off' | 'none'): Promise<string[]> {
   const runs: Ran[] = []
   engine(on, null, { os: 'windows', runs, store: noWindow(), notify })
@@ -1617,16 +1551,12 @@ async function testAlertScripts($: Engine, on: On, notify: 'off' | 'none'): Prom
   return runs.map(scriptOf).filter(Boolean)
 }
 
-test('with Claude Code notifications turned off, the mod shows none of its own: the voice alone tells you', async ($, on) => {
-  const scripts = await testAlertScripts($, on, 'off')
-  expect(scripts.filter(s => !s.endsWith('\\overlay\\speak.ps1'))).toEqual([])
-  expect(scripts.some(s => s.endsWith('\\overlay\\speak.ps1'))).toBe(true)
+test('with Claude Code notifications turned off, the mod shows none of its own', async ($, on) => {
+  expect(await testAlertScripts($, on, 'off')).toEqual([])
 })
 
 test('where the host has no notifications at all, the mod shows none of its own either', async ($, on) => {
-  const scripts = await testAlertScripts($, on, 'none')
-  expect(scripts.filter(s => !s.endsWith('\\overlay\\speak.ps1'))).toEqual([])
-  expect(scripts.some(s => s.endsWith('\\overlay\\speak.ps1'))).toBe(true)
+  expect(await testAlertScripts($, on, 'none')).toEqual([])
 })
 
 test('on another system Narsil runs none of her scripts', async ($, on) => {
@@ -1639,13 +1569,9 @@ test('on another system Narsil runs none of her scripts', async ($, on) => {
   expect(runs.filter(r => r.argv[0] !== 'uname')).toEqual([])
 })
 
-// --- Saying "Narsil" to dictate (overlay/listen.ps1, overlay/ear.cjs) ---
-
-const earPosts = (posts: Posted[]) => posts.filter(p => p.url.includes('/ear?')).map(p => p.url.split('/ear')[1])
-
 test('an older hub that took over after the start is replaced from the heartbeat, though it takes the beats', async ($, on) => {
   const runs: Ran[] = []
-  const hub: { ping: string; quits?: number } = { ping: 'narsil 9' }
+  const hub: { ping: string; quits?: number } = { ping: 'narsil 10' }
   engine(on, null, { os: 'windows', runs, hub, hasClock: false })
   const clock = mock.clock(on, { now: 1_000_000 })
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
@@ -1655,283 +1581,82 @@ test('an older hub that took over after the start is replaced from the heartbeat
   expect(hub.quits ?? 0).toBe(0)
 
   // a conversation of an older version put its own hub in place
-  hub.ping = 'narsil 8'
+  // a conversation of an older version put its own hub in place, one that
+  // still ran the ear: it is closed, so the microphone is let go
+  hub.ping = 'narsil 9'
   await clock.advance(40_000)
 
   expect(hub.quits).toBe(1)
   expect(started()).toBe(1)
-  expect(hub.ping).toBe('narsil 9')
+  expect(hub.ping).toBe('narsil 10')
 })
 
-test('/narsil escucha on turns the ear on in the hub, with the token, and keeps it', async ($, on) => {
-  const store = noWindow() as Record<string, unknown>
-  const posts = engine(on, null, { os: 'windows', store })
-  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+// --- No voice and no microphone ---
 
-  const answer = JSON.stringify(await $.command.run({ command: 'narsil', args: 'escucha on', ...TYPED }))
-
-  expect(answer).toContain('Narsil')
-  expect(earPosts(posts)).toEqual(['?on=1'])
-  expect(posts.find(p => p.url.includes('/ear?'))?.token).toBe('secret-token')
-  expect((store.prefs as { isListening?: boolean }).isListening).toBe(true)
-})
-
-test('/narsil escucha off turns the ear off and keeps that', async ($, on) => {
-  const store = { prefs: { isHidden: false, isMuted: false, isListening: true } } as Record<string, unknown>
-  const posts = engine(on, null, { os: 'windows', store })
-  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
-
-  await $.command.run({ command: 'narsil', args: 'escucha off', ...TYPED })
-
-  expect(earPosts(posts)).toEqual(['?on=0'])
-  expect((store.prefs as { isListening?: boolean }).isListening).toBe(false)
-})
-
-test('away from Windows and macOS, /narsil escucha says where it works and changes nothing', async ($, on) => {
-  const store = noWindow() as Record<string, unknown>
-  const posts = engine(on, null, { os: 'linux', store })
-  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
-
-  const answer = JSON.stringify(await $.command.run({ command: 'narsil', args: 'escucha on', ...TYPED }))
-
-  expect(answer).toContain('solo funciona en Windows y macOS')
-  expect(earPosts(posts)).toEqual([])
-  expect((store.prefs as { isListening?: boolean }).isListening).toBeUndefined()
-})
-
-test('on macOS /narsil escucha on turns the ear on and names the permissions macOS will ask for', async ($, on) => {
-  const store = noWindow() as Record<string, unknown>
-  const posts = engine(on, null, { os: 'mac', store })
-  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
-
-  const answer = JSON.stringify(await $.command.run({ command: 'narsil', args: 'escucha on', ...TYPED }))
-
-  expect(earPosts(posts)).toEqual(['?on=1'])
-  expect((store.prefs as { isListening?: boolean }).isListening).toBe(true)
-  for (const word of ['Micrófono', 'Reconocimiento de voz', 'Accesibilidad']) expect(answer).toContain(word)
-})
-
-// What the hub is started with, with these prefs stored.
-async function earAtStart($: Engine, on: On, prefs: Record<string, unknown>): Promise<string | undefined> {
+// A turn that starts and ends, one that fails, a question and /narsil prueba
+// on `os`: what Narsil ran and said aloud, and what she notified.
+async function everyAlert($: Engine, on: On, os: 'windows' | 'mac' | 'linux') {
   const runs: Ran[] = []
-  engine(on, null, { os: 'windows', runs, store: { prefs }, isOverlayDown: true, hasClock: false })
+  const said: unknown[] = []
+  engine(on, null, { os, runs, store: noWindow() })
+  on('audio.speak', (_, e) => {
+    said.push(e)
+    return { value: undefined }
+  })
+  on('tool.call', () => ({ result: {} }))
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await finishTurn($)
+  await $.turn.start({ text: 'otra', turnId: 'err' })
+  await $.turn.complete({ reason: 'error', answer: '', durationMs: 1000, isAborted: false, turnId: 'err', error: 'api' } as never)
+  await $.tool.call({ tool: 'AskUserQuestion', questions: [] } as never)
+  await $.command.run({ command: 'narsil', args: 'prueba', ...TYPED })
+  return { scripts: runs.map(scriptOf).filter(Boolean), said, titles: notices().map(t => t.title) }
+}
+
+const EVERY_TITLE = ['Narsil · He terminado', 'Narsil · Me he detenido', 'Narsil · Te necesito', 'Narsil · Así te avisaré']
+
+for (const os of ['windows', 'mac', 'linux'] as const) {
+  test(`on ${os} Narsil never speaks: no script and no engine voice, only the notifications`, async ($, on) => {
+    const { scripts, said, titles } = await everyAlert($, on, os)
+    expect(scripts).toEqual([])
+    expect(said).toEqual([])
+    expect(titles).toEqual(EVERY_TITLE)
+  })
+}
+
+test('/narsil escucha, silencio, voz and consejos voz are gone: they change nothing, and the usage no longer names them', async ($, on) => {
+  const store = noWindow() as Record<string, unknown>
+  const posts = engine(on, null, { os: 'windows', store })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  for (const args of ['escucha on', 'escucha off', 'silencio', 'voz']) {
+    const answer = JSON.stringify(await $.command.run({ command: 'narsil', args, ...TYPED }))
+    expect([args, answer.includes('Uso:')]).toEqual([args, true])
+    for (const word of ['escucha', 'silencio', '| voz', 'voz alta', 'micrófono']) expect([args, word, answer.includes(word)]).toEqual([args, word, false])
+  }
+  const advice = JSON.stringify(await $.command.run({ command: 'narsil', args: 'consejos voz', ...TYPED }))
+  expect(advice).toContain('Uso: /narsil consejo [profundo] | consejos on | off | cada <min>')
+  expect(advice).not.toContain('voz')
+  expect(posts.some(p => p.url.includes('/ear'))).toBe(false)
+  expect(store.prefs).toEqual({ isHidden: false })
+})
+
+test('prefs stored with the old voice settings still load, and nothing of them is said or started', async ($, on) => {
+  const runs: Ran[] = []
+  engine(on, null, { os: 'windows', runs, store: { prefs: { isHidden: false, isMuted: false, isAdviceSpoken: true, isListening: true } }, hasClock: false })
   const clock = mock.clock(on, { now: 1_000_000 })
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await clock.advance(2000)
-  return runs.find(r => String(r.env.NARSIL_SERVER).endsWith('\\overlay\\server.cjs'))?.env.NARSIL_EAR
-}
-
-test('the hub starts with the ear on when the stored prefs say so', async ($, on) => {
-  expect(await earAtStart($, on, { isHidden: false, isMuted: false, isListening: true })).toBe('1')
-})
-
-test('the hub starts with the ear off by default', async ($, on) => {
-  expect(await earAtStart($, on, { isHidden: false, isMuted: false })).toBe('0')
-})
-
-// A turn you started: by voice when the hub says the ear sent a message
-// `earSent` ms ago. Returns what Narsil said aloud and what the model was asked.
-async function voiceTurn(
-  $: Engine,
-  on: On,
-  { earSent, answer, reply = 'Arreglé el registro y pasan las pruebas. ¿Abro el PR?', prefs = {}, os = 'windows' }: { earSent: string; answer: string; reply?: string | ModelCompleteResult; prefs?: Record<string, unknown>; os?: 'windows' | 'mac' },
-) {
-  const asked = model(on, reply)
-  const runs: Ran[] = []
-  const { clock } = await tipEngine($, on, { os, runs, earSent, store: { prefs: { isHidden: false, isMuted: false, isListening: true, ...prefs } } })
-  await $.prompt.submit({ text: 'arregla el registro', wait: false, origin: TYPED.origin })
-  await $.turn.start({ text: 'arregla el registro', turnId: 'voice' })
-  await $.turn.complete({ reason: 'answer', answer, durationMs: 42_000, isAborted: false, turnId: 'voice' })
-  await clock.settle()
-  const speaking = runs.filter(r => /[\\/]overlay[\\/]speak\.(ps1|sh)$/.test(String(r.env.NARSIL_SCRIPT)))
-  return { spoken: speaking.map(r => r.env.NARSIL_TEXT), speaking, asked }
-}
-
-const LONG_ANSWER = 'Arreglé el oyente en `overlay/listen.ps1`:\n\n- **Reconocedor:** uno nuevo al cancelar.\n- Pruebas: 10 de 10.\n\n¿Abro el PR de `fix/ear`?'
-
-test('a message the ear sent by voice is answered aloud with a short summary from Haiku', async ($, on) => {
-  const { spoken, asked } = await voiceTurn($, on, { earSent: '1200', answer: LONG_ANSWER })
-
-  const summaryAsk = asked.find(a => a.system === SPOKEN_SYSTEM)
-  expect(summaryAsk?.model).toBe('haiku')
-  expect(summaryAsk?.prompt).toContain('Reconocedor')
-  expect(spoken).toContain('Arreglé el registro y pasan las pruebas. ¿Abro el PR?')
-  // the summary takes the place of her usual line
-  expect(spoken.some(t => VOICE.done.includes(String(t)))).toBe(false)
-})
-
-test('once the summary is said, the hub is told to open the dictation for your answer', async ($, on) => {
-  const { speaking } = await voiceTurn($, on, { earSent: '1200', answer: LONG_ANSWER })
-
-  const summary = speaking.find(r => r.env.NARSIL_TEXT === 'Arreglé el registro y pasan las pruebas. ¿Abro el PR?')
-  expect(summary?.env.NARSIL_FOLLOW).toBe('1')
-  expect(summary?.env.NARSIL_TOKEN).toBe('secret-token')
-  expect(summary?.env.NARSIL_PORT).toBe('47190')
-  // her other lines open nothing
-  expect(speaking.filter(r => r !== summary).every(r => r.env.NARSIL_FOLLOW === undefined)).toBe(true)
-})
-
-test('on macOS too, the summary is said by speak.sh, which is told to open the dictation for your answer', async ($, on) => {
-  const { speaking } = await voiceTurn($, on, { earSent: '1200', answer: LONG_ANSWER, os: 'mac' })
-
-  const summary = speaking.find(r => r.env.NARSIL_TEXT === 'Arreglé el registro y pasan las pruebas. ¿Abro el PR?')
-  expect(String(summary?.env.NARSIL_SCRIPT)).toMatch(/overlay\/speak\.sh$/)
-  expect(summary?.env.NARSIL_FOLLOW).toBe('1')
-  expect(summary?.env.NARSIL_TOKEN).toBe('secret-token')
-})
-
-// A conversation with the ear on, its turns left to the test: `ear.sent` is
-// what the hub answers /ear/sent at each moment.
-async function voiceSession($: Engine, on: On, reply: string | ModelCompleteResult = 'Te pregunto cuál prefieres: contestar sin Narsil o menos activaciones.') {
-  const asked = model(on, reply)
-  const runs: Ran[] = []
-  const ear = { sent: '1200' }
-  on('classic.Stop', () => ({}))
-  on('classic.PermissionRequest', () => ({}))
-  const { clock } = await tipEngine($, on, { os: 'windows', runs, earSent: () => ear.sent, store: { prefs: { isHidden: false, isMuted: false, isListening: true } } })
-  const speaking = () => runs.filter(r => /[\\/]overlay[\\/]speak\.(ps1|sh)$/.test(String(r.env.NARSIL_SCRIPT)))
-  return { asked, clock, ear, speaking }
-}
-
-const QUESTIONS = [{ question: '¿Cuál prefieres?', header: 'Mejora', multiSelect: false, options: [{ label: 'Contestar sin Narsil', description: '' }, { label: 'Menos activaciones', description: '' }] }]
-
-test('in a turn started by voice, a question is explained aloud by Haiku, and the dictation opens for the answer', async ($, on) => {
-  const { asked, clock, speaking } = await voiceSession($, on)
-  await $.prompt.submit({ text: 'mejora la voz', wait: false, origin: TYPED.origin })
-  await $.turn.start({ text: 'mejora la voz', turnId: 'v' })
-  await $.tool.call({ tool: 'AskUserQuestion', questions: QUESTIONS } as never)
-  await clock.settle()
-
-  const ask = asked.find(a => a.system === ASK_SYSTEM)
-  expect(ask?.model).toBe('haiku')
-  expect(ask?.prompt).toContain('¿Cuál prefieres?')
-  expect(ask?.prompt).toContain('Contestar sin Narsil')
-  const said = speaking().find(r => r.env.NARSIL_TEXT === 'Te pregunto cuál prefieres: contestar sin Narsil o menos activaciones.')
-  expect(said?.env.NARSIL_FOLLOW).toBe('1')
-  expect(speaking().some(r => VOICE.question.includes(String(r.env.NARSIL_TEXT)))).toBe(false)
-})
-
-test('in a turn started by voice, a permission is explained aloud, and the dictation stays closed: it is answered on screen', async ($, on) => {
-  const { asked, clock, speaking } = await voiceSession($, on, 'Necesito tu permiso para borrar la carpeta build. Apruébalo en la pantalla.')
-  await $.prompt.submit({ text: 'limpia', wait: false, origin: TYPED.origin })
-  await $.turn.start({ text: 'limpia', turnId: 'p' })
-  await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: { command: 'rm -rf build' }, permission_mode: 'default' })
-  await clock.settle()
-
-  const ask = asked.find(a => a.system === ASK_SYSTEM)
-  expect(ask?.prompt).toContain('Bash')
-  expect(ask?.prompt).toContain('rm -rf build')
-  const said = speaking().find(r => r.env.NARSIL_TEXT === 'Necesito tu permiso para borrar la carpeta build. Apruébalo en la pantalla.')
-  expect(said).toBeDefined()
-  expect(said?.env.NARSIL_FOLLOW).toBeUndefined()
-})
-
-test('without Haiku, a question in a voice turn is read with its choices', async ($, on) => {
-  const { clock, speaking } = await voiceSession($, on, { isAnswered: false as const, reason: 'aborted' as const, usage: USAGE })
-  await $.prompt.submit({ text: 'mejora la voz', wait: false, origin: TYPED.origin })
-  await $.turn.start({ text: 'mejora la voz', turnId: 'v' })
-  await $.tool.call({ tool: 'AskUserQuestion', questions: QUESTIONS } as never)
-  await clock.settle()
-
-  expect(speaking().map(r => r.env.NARSIL_TEXT)).toContain('Tengo una pregunta para ti. ¿Cuál prefieres? Contestar sin Narsil, o Menos activaciones.')
-})
-
-test('a question in a typed turn keeps her usual line, and asks Haiku nothing', async ($, on) => {
-  const { asked, clock, ear, speaking } = await voiceSession($, on)
-  ear.sent = '60000'
-  await $.prompt.submit({ text: 'mejora la voz', wait: false, origin: TYPED.origin })
-  await $.turn.start({ text: 'mejora la voz', turnId: 't' })
-  await $.tool.call({ tool: 'AskUserQuestion', questions: QUESTIONS } as never)
-  await clock.settle()
-
-  expect(asked.some(a => a.system === ASK_SYSTEM)).toBe(false)
-  expect(speaking().some(r => VOICE.question.includes(String(r.env.NARSIL_TEXT)))).toBe(true)
-})
-
-test('a voice turn that ends with work still in the background says where it stands, but opens no dictation until the work is done', async ($, on) => {
-  const { clock, ear, speaking } = await voiceSession($, on, 'Sigo esperando la revisión.')
-  await $.prompt.submit({ text: 'revisa el código', wait: false, origin: TYPED.origin })
-  await $.turn.start({ text: 'revisa el código', turnId: 'bg' })
-  const running = [{ id: 'a1', type: 'agent', status: 'running', description: 'review' }]
-  await $.classic.Stop({ stop_hook_active: false, background_tasks: running, session_crons: [] } as never)
-  await $.turn.complete({ reason: 'answer', answer: 'Sigo esperando la revisión.', durationMs: 42_000, isAborted: false, turnId: 'bg' })
-  await clock.settle()
-  expect(speaking().filter(r => r.env.NARSIL_TEXT === 'Sigo esperando la revisión.').map(r => r.env.NARSIL_FOLLOW)).toEqual([undefined])
-
-  // the work ends: Claude goes on by itself, and that turn is still yours by voice
-  ear.sent = '90000'
-  await $.turn.start({ text: '', turnId: 'wake' })
-  await $.classic.Stop({ stop_hook_active: false, background_tasks: [], session_crons: [] } as never)
-  await $.turn.complete({ reason: 'answer', answer: 'Listo, la revisión pasó.', durationMs: 42_000, isAborted: false, turnId: 'wake' })
-  await clock.settle()
-  expect(speaking().at(-1)?.env.NARSIL_FOLLOW).toBe('1')
-})
-
-test('a message you type after a voice turn left work in the background ends the voice answers', async ($, on) => {
-  const { clock, ear, speaking } = await voiceSession($, on, 'Sigo esperando la revisión.')
-  await $.prompt.submit({ text: 'revisa el código', wait: false, origin: TYPED.origin })
-  await $.turn.start({ text: 'revisa el código', turnId: 'bg' })
-  await $.classic.Stop({ stop_hook_active: false, background_tasks: [{ id: 'a1', type: 'agent', status: 'running', description: 'review' }], session_crons: [] } as never)
-  await $.turn.complete({ reason: 'answer', answer: 'Sigo esperando la revisión.', durationMs: 42_000, isAborted: false, turnId: 'bg' })
-  await clock.settle()
-  const before = speaking().length
-
-  ear.sent = '90000'
-  await $.prompt.submit({ text: 'otra cosa', wait: false, origin: TYPED.origin })
-  await $.turn.start({ text: 'otra cosa', turnId: 'typed' })
-  await $.classic.Stop({ stop_hook_active: false, background_tasks: [], session_crons: [] } as never)
-  await $.turn.complete({ reason: 'answer', answer: 'Hecho.', durationMs: 42_000, isAborted: false, turnId: 'typed' })
-  await clock.settle()
-  expect(speaking().slice(before).every(r => r.env.NARSIL_FOLLOW === undefined)).toBe(true)
-  expect(speaking().slice(before).some(r => VOICE.done.includes(String(r.env.NARSIL_TEXT)))).toBe(true)
-})
-
-test('a long summary is said whole sentences at a time, never cut in the middle', async ($, on) => {
-  const sentence = (n: number) => `La parte ${n} quedó lista y comprobada con sus pruebas, sin nada pendiente que revisar en ella ahora mismo.`
-  const reply = [1, 2, 3, 4, 5, 6, 7, 8].map(sentence).join(' ')
-  const { spoken } = await voiceTurn($, on, { earSent: '1200', answer: LONG_ANSWER, reply })
-
-  const said = String(spoken.find(t => String(t).startsWith('La parte 1')))
-  expect(said.length).toBeLessThan(reply.length)
-  expect(said.endsWith('ahora mismo.')).toBe(true)
-  expect(said).not.toContain('…')
-})
-
-test('a summary Haiku left unfinished drops the half sentence', async ($, on) => {
-  const { spoken } = await voiceTurn($, on, { earSent: '1200', answer: LONG_ANSWER, reply: 'Arreglé el oyente y pasan las pruebas. Ahora falta que lo pruebes con tu voz y que me' })
-
-  expect(spoken).toContain('Arreglé el oyente y pasan las pruebas.')
-})
-
-test('a message typed a minute after the ear last sent one keeps her usual line, and asks for no summary', async ($, on) => {
-  const { spoken, speaking, asked } = await voiceTurn($, on, { earSent: '60000', answer: LONG_ANSWER })
-
-  expect(asked.some(a => a.system === SPOKEN_SYSTEM)).toBe(false)
-  expect(spoken.some(t => VOICE.done.includes(String(t)))).toBe(true)
-  expect(speaking.every(r => r.env.NARSIL_FOLLOW === undefined)).toBe(true)
-})
-
-test('without an answer from Haiku she reads the first sentence and the closing question, without markdown', async ($, on) => {
-  const { spoken } = await voiceTurn($, on, { earSent: '800', answer: LONG_ANSWER, reply: { isAnswered: false as const, reason: 'aborted' as const, usage: USAGE } })
-
-  expect(spoken).toContain('Arreglé el oyente en overlay/listen.ps1. ¿Abro el PR de fix/ear?')
-})
-
-test('with her voice off, a voice turn is not read aloud', async ($, on) => {
-  const { spoken, asked } = await voiceTurn($, on, { earSent: '800', answer: LONG_ANSWER, prefs: { isMuted: true } })
-
-  expect(spoken).toEqual([])
-  expect(asked.some(a => a.system === SPOKEN_SYSTEM)).toBe(false)
-})
-
-test('/narsil names escucha in its usage and says whether the ear is on', async ($, on) => {
-  engine(on, null, { store: { prefs: { isHidden: false, isMuted: false, isListening: true } } })
-  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
 
   const answer = JSON.stringify(await $.command.run({ command: 'narsil', args: '', ...TYPED }))
 
-  expect(answer).toContain('escucha on|off')
-  expect(answer).toContain('Te escucho cuando dices «Narsil»')
+  expect(answer).toContain('Narsil está visible.')
+  expect(answer).not.toContain('voz')
+  expect(answer).not.toContain('Te escucho')
+  expect(runs.some(r => r.env.NARSIL_EAR !== undefined)).toBe(false)
+  expect(runs.some(r => /speak|listen/.test(scriptOf(r)))).toBe(false)
 })
 
 test('/narsil flotante is gone: it changes nothing, and the usage no longer names it', async ($, on) => {
@@ -1944,7 +1669,7 @@ test('/narsil flotante is gone: it changes nothing, and the usage no longer name
   expect(answer).toContain('Uso:')
   expect(answer).not.toContain('flotante')
   expect(answer).not.toContain('ventana')
-  expect(store.prefs).toEqual({ isHidden: false, isMuted: false })
+  expect(store.prefs).toEqual({ isHidden: false })
 })
 
 // --- The prompt cache and the next steps ---

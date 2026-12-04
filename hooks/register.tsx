@@ -15,9 +15,7 @@ import { FACE, POSE, STATUS_COLOR, sprite, statusOf } from './sprite'
 import type { ContextSample } from './usage'
 import { NO_USAGE, contextDetailOf, contextDetailRows, contextDetailSummary, contextDetailSvg, hasUsage, levelColor, minutesLabel, minutesToFull, textBar, usageOf, usageRows, usageSummary, usageSvg } from './usage'
 import { IDLE_SUMMARY_MS, KEEP_STATS, NUDGE_AFTER_MS, STATS_PREFIX, addFile, emptyStats, isClaudesCall, nudgeText, statsOf, summaryText } from './watch'
-import { ASKING_TOOLS, MAX_AGENTS_SHOWN, MOOD_BY_TOOL, PHONE_ROOM, SHELL_TOOLS, STATUS_LABEL, TEST_COMMAND, TIP_LINE, WRITING_TOOLS, ago, basename, cacheColor, cacheLabel, cacheLeft, cacheShort, cacheStart, dangerOf, describeCall, duration, fleetSummary, headline, pick, say, summary, tipLines } from './words'
-import { ASK_SYSTEM, SPOKEN_SYSTEM, VOICE_SENT_MS, askOf, askPrompt, fallbackAsk, fallbackSpoken, inputText, spokenOf, spokenPrompt } from './voice'
-import type { Ask } from './voice'
+import { ASKING_TOOLS, MAX_AGENTS_SHOWN, MOOD_BY_TOOL, PHONE_ROOM, SHELL_TOOLS, STATUS_LABEL, TEST_COMMAND, TIP_LINE, WRITING_TOOLS, ago, basename, cacheColor, cacheLabel, cacheLeft, cacheShort, cacheStart, dangerOf, describeCall, duration, fleetSummary, headline, pick, summary, tipLines } from './words'
 import type { XpReason } from './xp'
 import { STAGES, STAGE_FROM, XP_GAIN, XP_KEY, levelOf, stageOf, xpLabel, xpOf } from './xp'
 
@@ -39,14 +37,11 @@ const OLD_ADVICE_EVERY_MINUTES = 10
 const ADVICE_MIGRATED_KEY = 'adviceEvery30'
 const prefs = atom({ plugin: 'narsil-pet', key: 'prefs' } as const, {
   isHidden: false,
-  isMuted: false,
   isAdviceOn: true,
   adviceEveryMinutes: ADVICE_EVERY_MINUTES,
-  isAdviceSpoken: false,
   isNextStepsOn: true,
   cacheMinutes: null,
   isQuiet: false,
-  isListening: false,
   phoneTopic: null,
   isPhoneOn: false,
   phoneKey: null,
@@ -95,13 +90,9 @@ const PREFS_KEY = 'prefs'
 const TOKEN_KEY = 'overlayToken'
 const OVERLAY = 'http://127.0.0.1:47190'
 
-// Starts one of the mod's scripts (overlay/*.ps1) as a process of its own and
-// returns at once: it outlives the hook, the turn and a reload of this module,
-// which a $.clock timer does not. Its text travels in the environment, which
-// the started process inherits, never in argv.
 // Which system the session runs on: Windows (overlay/*.ps1), macOS
-// (overlay/*.sh) or another, where Narsil keeps to the band, the engine's
-// voice and its notifications. Asked once.
+// (overlay/*.sh) or another, where Narsil keeps to the band and its
+// notifications. Asked once.
 type Platform = 'windows' | 'mac' | 'other'
 let platform: Platform | null = null
 
@@ -119,25 +110,6 @@ async function platformOf($: EngineInterface): Promise<Platform> {
   return platform
 }
 
-// `name` is the script's name without its suffix (`speak`).
-async function launch($: EngineInterface, name: string, env: Record<string, string>): Promise<boolean> {
-  const os = await platformOf($)
-  if (os === 'mac') {
-    // Detached, its output nowhere, so $.process.run returns at once.
-    return run($, ['/bin/sh', '-c', 'nohup /bin/sh "$NARSIL_SCRIPT" </dev/null >/dev/null 2>&1 &'], {
-      ...env,
-      NARSIL_SCRIPT: `${$.plugin.root}/overlay/${name}.sh`,
-    })
-  }
-  if (os !== 'windows') return false
-  const file = `${$.plugin.root.replace(/\//g, '\\')}\\overlay\\${name}.ps1`
-  return powershell(
-    $,
-    "Start-Process -WindowStyle Hidden -FilePath powershell.exe -ArgumentList '-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',('\"' + $env:NARSIL_SCRIPT + '\"')",
-    { ...env, NARSIL_SCRIPT: file },
-  )
-}
-
 async function run($: EngineInterface, argv: string[], env: Record<string, string>): Promise<boolean> {
   try {
     const { exitCode } = await $.process.run(argv, { env, timeoutMs: 60_000 })
@@ -151,14 +123,6 @@ async function powershell($: EngineInterface, script: string, env: Record<string
   return run($, ['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], env)
 }
 
-// `extra`: more for the script, as the hub's address and token for it to
-// tell the hub once it has spoken.
-async function speak($: EngineInterface, text: string, extra: Record<string, string> = {}): Promise<void> {
-  // The mod's own script first, so a Spanish voice is chosen when one is installed.
-  if (await launch($, 'speak', { ...extra, NARSIL_TEXT: text })) return
-  void $.audio.speak(text).catch(() => undefined)
-}
-
 // The hub (overlay/server.cjs) is shared by every session: the token lives
 // in the store so each session can push to whichever started it.
 async function overlayToken($: EngineInterface): Promise<string> {
@@ -170,9 +134,9 @@ async function overlayToken($: EngineInterface): Promise<string> {
 }
 
 // What this version's hub answers a ping. A hub another version started
-// answers otherwise ("narsil 5" had no ear): it outlives the mod's updates, so
+// answers otherwise ("narsil 9" still ran the ear): it outlives the mod's updates, so
 // it is closed and started anew. Keep it equal to overlay/server.cjs's /ping.
-const OVERLAY_PROTOCOL = 'narsil 9'
+const OVERLAY_PROTOCOL = 'narsil 10'
 
 async function overlayPing($: EngineInterface): Promise<'up' | 'stale' | 'down'> {
   try {
@@ -201,10 +165,7 @@ async function startOverlay($: EngineInterface): Promise<void> {
       await $.clock.sleep(300).catch(() => undefined)
     }
   }
-  // The ear as the store has it: another conversation may have changed it.
-  const stored = (await $.store.get(PREFS_KEY).catch(() => undefined)) as Partial<Prefs> | undefined
-  const isListening = stored && typeof stored === 'object' ? stored.isListening === true : (await read($, prefs)).isListening
-  const env = { NARSIL_TOKEN: await overlayToken($), NARSIL_PORT: '47190', NARSIL_EAR: isListening ? '1' : '0' }
+  const env = { NARSIL_TOKEN: await overlayToken($), NARSIL_PORT: '47190' }
   if (os === 'mac') {
     // start.sh finds Node and starts the hub behind.
     await run($, ['/bin/sh', `${$.plugin.root}/overlay/start.sh`], env)
@@ -369,27 +330,6 @@ async function isOlderHub($: EngineInterface): Promise<boolean> {
   return (await overlayPing($)) === 'stale'
 }
 
-// `/narsil escucha on|off`: the hub's ear (overlay/ear.cjs, overlay/listen.ps1),
-// one for the whole computer; undefined for any other words.
-async function earCommand($: EngineInterface, arg: string): Promise<string | undefined> {
-  if (arg !== 'escucha on' && arg !== 'escucha off') return undefined
-  const os = await platformOf($)
-  if (os !== 'windows' && os !== 'mac') return 'Narsil: escucharte cuando dices «Narsil» solo funciona en Windows y macOS.'
-  const isOn = arg === 'escucha on'
-  const saved = await update($, prefs, p => ({ ...p, isListening: isOn }))
-  await $.store.set(PREFS_KEY, saved).catch(() => undefined)
-  if (isOn && !(await isOverlayUp($))) await startOverlay($)
-  await $.http
-    .fetch(`${OVERLAY}/ear?on=${isOn ? 1 : 0}`, { method: 'POST', headers: { 'x-narsil-token': await overlayToken($) } })
-    .catch(() => undefined)
-  if (!isOn) return 'Narsil: ya no escucho el micrófono.'
-  return os === 'windows'
-    ? 'Narsil: te escucho. Con Claude delante, di «Narsil» y dicta tu mensaje: tras unos segundos de silencio lo envío. El reconocimiento de voz es el de Windows, en tu equipo. /narsil escucha off lo apaga.'
-    : 'Narsil: te escucho (en macOS aún está en pruebas). Con Claude delante, di «Narsil» y dicta tu mensaje: tras unos segundos de silencio lo envío. ' +
-        'La primera vez macOS pide permiso de Micrófono y de Reconocimiento de voz; para pulsar el atajo del dictado hace falta además Accesibilidad (Ajustes del Sistema → Privacidad y seguridad). ' +
-        'Necesita las herramientas de línea de comandos de Xcode (xcode-select --install). /narsil escucha off lo apaga.'
-}
-
 async function stopOverlay($: EngineInterface): Promise<void> {
   await $.http
     .fetch(`${OVERLAY}/quit`, { method: 'POST', headers: { 'x-narsil-token': await overlayToken($) } })
@@ -397,7 +337,7 @@ async function stopOverlay($: EngineInterface): Promise<void> {
 }
 
 // Only Claude Code's own notification, when the host has it turned on: the mod
-// shows none of its own, so where Claude's are off the voice alone tells you.
+// shows none of its own.
 async function notify($: EngineInterface, title: string, text: string): Promise<void> {
   // try, not .catch: where the host has no notify at all the call throws
   // before it returns a promise.
@@ -443,68 +383,14 @@ async function startOverlayOnce($: EngineInterface): Promise<boolean> {
   return false
 }
 
-// What needs you: a system notification and, unless muted, Narsil says it
-// aloud. `force`: /narsil prueba, which shows it in quiet mode too.
+// What needs you: a system notification, and the phone when it is on.
+// `force`: /narsil prueba, which shows it in quiet mode too.
 // `phoneText`: a longer text for the phone, which has room for more.
-async function announce($: EngineInterface, kind: EventKind, title: string, text: string, voice: string, force = false, phoneText = text): Promise<void> {
-  const { isMuted, isQuiet } = await read($, prefs)
-  // Quiet: no voice, and only what needs you (a question, an error) is told.
-  if (isQuiet && kind === 'done' && !force) return
-  const spoken = isMuted || isQuiet || !voice ? Promise.resolve() : speak($, voice)
+async function announce($: EngineInterface, kind: EventKind, title: string, text: string, force = false, phoneText = text): Promise<void> {
+  // Quiet: only what needs you (a question, an error) is told.
+  if ((await read($, prefs)).isQuiet && kind === 'done' && !force) return
   await notify($, `Narsil · ${title}`, text)
   await sendToPhone($, kind, title, phoneText)
-  await spoken
-}
-
-// Whether the message being sent is one the ear just sent for you (you said
-// "Narsil" and dictated it): only the conversation in front gets its Enter,
-// so the prompt that follows it is that one.
-let isVoiceTurn = false
-// A voice turn that ended with work still in the background: Claude goes on
-// by itself once that work is done, and that turn answers by voice too. A
-// message of yours ends it.
-let isVoiceCarried = false
-const isByVoice = () => isVoiceTurn || isVoiceCarried
-
-async function sentByVoice($: EngineInterface): Promise<boolean> {
-  if (!(await read($, prefs)).isListening) return false
-  try {
-    const { ok, text } = await $.http.fetch(`${OVERLAY}/ear/sent`, { headers: { 'x-narsil-token': await overlayToken($) } })
-    const since = Number(text)
-    return ok && text !== 'none' && Number.isFinite(since) && since <= VOICE_SENT_MS
-  } catch {
-    return false
-  }
-}
-
-// The end of a turn you started by voice, said aloud so you can answer by
-// voice too: a short summary from Haiku, or the answer's first sentence and
-// its question when Haiku does not answer.
-// `isFollow`: once said, the script tells the hub, which opens the dictation
-// for your answer: only then, so it does not take down her own voice. Not
-// while work goes on in the background: Claude is not ready for an answer.
-async function speakSummary($: EngineInterface, answer: string, ask: string | null, isFollow = true): Promise<void> {
-  await speakFromHaiku($, SPOKEN_SYSTEM, spokenPrompt(answer, ask), fallbackSpoken(answer, ask), isFollow)
-}
-
-// What Claude needs from you in a turn you started by voice, said aloud: a
-// question opens the dictation for your answer; a plan or a permission is
-// answered on screen.
-async function speakAsk($: EngineInterface, ask: Ask): Promise<void> {
-  await speakFromHaiku($, ASK_SYSTEM, askPrompt(ask), fallbackAsk(ask), ask.kind === 'question')
-}
-
-async function speakFromHaiku($: EngineInterface, system: string, prompt: string, fallback: string, isFollow: boolean): Promise<void> {
-  let text = ''
-  try {
-    const reply = await $.model.complete({ model: 'haiku', system, prompt, effort: 'low', maxTokens: 400, timeoutMs: 20_000 })
-    if (reply.isAnswered) text = spokenOf(reply.text)
-  } catch {
-    // the fallback below
-  }
-  if (!text) text = fallback
-  if (!text) return
-  await speak($, text, isFollow ? { NARSIL_FOLLOW: '1', NARSIL_TOKEN: await overlayToken($), NARSIL_PORT: '47190' } : {})
 }
 
 // Whether you last wrote through Remote Control (your phone, the web) rather
@@ -711,15 +597,11 @@ let lastQuestionAt = 0
 const ASK_BOX_TOOL = 'mcp__ccd_turn__wrap_up'
 let turnAsk: string | null = null
 
-// `ask`: what is asked, said aloud in full when the turn is yours by voice.
-async function announceQuestion($: EngineInterface, text: string, ask?: Ask): Promise<void> {
+async function announceQuestion($: EngineInterface, text: string): Promise<void> {
   const now = await $.clock.now()
   if (now - lastQuestionAt < 3000) return
   lastQuestionAt = now
-  const isSpoken = Boolean(ask) && isByVoice() && !(await read($, prefs)).isMuted
-  await announce($, 'question', 'Te necesito', text, isSpoken ? '' : say('question'))
-  // Not awaited: Haiku takes a few seconds, and the question shows meanwhile.
-  if (isSpoken && ask) void speakAsk($, ask).catch(() => undefined)
+  await announce($, 'question', 'Te necesito', text)
   // The app shows her waiting, not the state of the last turn.
   await sendStatus($)
 }
@@ -938,8 +820,6 @@ async function autoTip($: EngineInterface, kind: TipKind): Promise<void> {
   if (!text) return
   lastAutoKind = kind
   await showTip($, text, kind)
-  const { isAdviceSpoken, isMuted } = await read($, prefs)
-  if (kind === 'review' && isAdviceSpoken && !isMuted) await speak($, text)
 }
 
 // Never awaited by the hook that triggers it: a tip must not slow the turn.
@@ -986,17 +866,13 @@ async function adviceCommand($: EngineInterface, arg: string): Promise<string | 
     await update($, tip, () => null)
     return 'Narsil: consejos desactivados (aún puedes pedirme uno con /narsil consejo).'
   }
-  if (arg === 'consejos voz') {
-    const p = await setAdvice($, { isAdviceSpoken: !(await read($, prefs)).isAdviceSpoken })
-    return `Narsil: ${p.isAdviceSpoken ? 'diré en voz alta' : 'ya no diré en voz alta'} los consejos de fin de turno.`
-  }
   const every = /^consejos cada (\d{1,4})$/.exec(arg)
   if (every) {
     const minutes = Math.min(1440, Math.max(1, Number(every[1])))
     await setAdvice($, { adviceEveryMinutes: minutes })
     return `Narsil: como mucho un consejo cada ${minutes} min.`
   }
-  if (arg.startsWith('consejo')) return 'Uso: /narsil consejo [profundo] | consejos on | off | cada <min> | voz'
+  if (arg.startsWith('consejo')) return 'Uso: /narsil consejo [profundo] | consejos on | off | cada <min>'
   return undefined
 }
 
@@ -1036,7 +912,7 @@ async function endAgent($: EngineInterface, id: string, reason: string): Promise
   if (outcome === 'done') await gainXp($, 'agent')
   if (ending.isBackground) {
     const { text } = agentChip({ ...ending, endedAt: now, outcome }, now)
-    await announce($, outcome === 'done' ? 'done' : 'error', 'Un subagente ha terminado', text, say(outcome === 'done' ? 'agentDone' : 'agentStopped'))
+    await announce($, outcome === 'done' ? 'done' : 'error', 'Un subagente ha terminado', text)
   }
 }
 
@@ -1199,7 +1075,7 @@ async function tickWatch($: EngineInterface): Promise<void> {
   if (waiting && !waiting.isNudged && now - waiting.since >= NUDGE_AFTER_MS) {
     waiting.isNudged = true
     const text = nudgeText(waiting.what, now - waiting.since)
-    void announce($, 'question', 'Sigo esperándote', text, say('stillWaiting'), true).catch(() => undefined)
+    void announce($, 'question', 'Sigo esperándote', text, true).catch(() => undefined)
   }
   const c = await read($, cache)
   if (c && backgroundAtStop === 0 && summarizedFor !== c.at && now - c.at >= IDLE_SUMMARY_MS && ((await read($, stats))?.turns ?? 0) > 0 && !(await read($, prefs)).isQuiet) {
@@ -1254,7 +1130,7 @@ export const register: Register = on => {
     await $.command.register({
       name: 'narsil',
       description:
-        'Narsil, tu mascota: estado | ocultar | mostrar | silencio | voz | discreto | normal | prueba | escucha on|off | consejo [profundo] | consejos on|off|cada <min>|voz | pasos on|off | cache [auto|<min>] | resumen | nivel | movil [on|off|nuevo|prueba|clave [off]]',
+        'Narsil, tu mascota: estado | ocultar | mostrar | discreto | normal | prueba | consejo [profundo] | consejos on|off|cada <min> | pasos on|off | cache [auto|<min>] | resumen | nivel | movil [on|off|nuevo|prueba|clave [off]]',
     })
     const saved = (await $.store.get(PREFS_KEY).catch(() => undefined)) as Partial<Prefs> | undefined
     if (saved && typeof saved === 'object') {
@@ -1294,8 +1170,7 @@ export const register: Register = on => {
     if (stepped !== undefined) return { text: stepped }
     const phoned = await phoneCommand($, arg)
     if (phoned !== undefined) return { text: phoned }
-    const heard = await earCommand($, arg)
-    if (heard !== undefined) return { text: heard }
+
     if (arg === 'resumen') return { text: `Narsil: ${await summarize($)}` }
     if (arg === 'nivel') {
       const now = await read($, xp)
@@ -1304,16 +1179,15 @@ export const register: Register = on => {
     const change: Record<string, Partial<Prefs>> = {
       ocultar: { isHidden: true },
       mostrar: { isHidden: false },
-      silencio: { isMuted: true },
-      voz: { isMuted: false },
+
       discreto: { isQuiet: true },
       normal: { isQuiet: false },
     }
     if (arg === 'prueba') {
       await setMood($, 'celebrating', 'prueba')
       // A test shows the notification in quiet mode too.
-      await announce($, 'done', 'Así te avisaré', 'Esta es una prueba del aviso.', 'Hola, soy Narsil. Así sonaré cuando termine.', true)
-      return { text: 'Narsil: prueba de aviso y voz lanzada.' }
+      await announce($, 'done', 'Así te avisaré', 'Esta es una prueba del aviso.', true)
+      return { text: 'Narsil: prueba de aviso lanzada.' }
     }
     if (arg === 'estado') {
       await beat($)
@@ -1330,21 +1204,19 @@ export const register: Register = on => {
       const p = await read($, prefs)
       return {
         text:
-          `Narsil está ${p.isHidden ? 'oculta' : 'visible'}, con la voz ${p.isMuted ? 'apagada' : 'encendida'}.\n` +
-          `Consejos ${p.isAdviceOn ? `activados (como mucho uno cada ${p.adviceEveryMinutes} min)` : 'desactivados'}` +
-          `${p.isAdviceSpoken ? ', dichos en voz alta' : ''}.\n` +
+          `Narsil está ${p.isHidden ? 'oculta' : 'visible'}.\n` +
+          `Consejos ${p.isAdviceOn ? `activados (como mucho uno cada ${p.adviceEveryMinutes} min)` : 'desactivados'}.\n` +
           `Próximos pasos ${p.isNextStepsOn ? 'activados' : 'desactivados'}; la caché dura ${await cacheMinutes($)} min.\n` +
-          (p.isQuiet ? 'Modo discreto activado: sin voz, sin avisos de fin de turno ni consejos o pasos automáticos.\n' : '') +
-          (p.isListening ? 'Te escucho cuando dices «Narsil» con Claude delante.\n' : '') +
-          'Uso:/narsil estado | ocultar | mostrar | silencio | voz | discreto | normal | prueba | escucha on|off | consejo [profundo] | consejos on|off|cada <min>|voz | pasos on|off | cache [auto|<min>] | resumen | nivel | movil [on|off|nuevo|prueba|clave [off]]',
+          (p.isQuiet ? 'Modo discreto activado: sin avisos de fin de turno ni consejos o pasos automáticos.\n' : '') +
+          'Uso:/narsil estado | ocultar | mostrar | discreto | normal | prueba | consejo [profundo] | consejos on|off|cada <min> | pasos on|off | cache [auto|<min>] | resumen | nivel | movil [on|off|nuevo|prueba|clave [off]]',
       }
     }
     const saved = await update($, prefs, p => ({ ...p, ...patch }))
     await $.store.set(PREFS_KEY, saved).catch(() => undefined)
     if (arg === 'discreto') {
-      return { text: 'Narsil: modo discreto activado. Sin voz, sin avisos de fin de turno y sin consejos ni próximos pasos automáticos; solo te aviso si te necesito o hay un error. /narsil normal lo devuelve todo.' }
+      return { text: 'Narsil: modo discreto activado. Sin avisos de fin de turno y sin consejos ni próximos pasos automáticos; solo te aviso si te necesito o hay un error. /narsil normal lo devuelve todo.' }
     }
-    if (arg === 'normal') return { text: 'Narsil: modo normal. Vuelven la voz, los avisos, los consejos y los próximos pasos como los tenías.' }
+    if (arg === 'normal') return { text: 'Narsil: modo normal. Vuelven los avisos, los consejos y los próximos pasos como los tenías.' }
 
     return { text: `Narsil: hecho (${arg}).` }
   })
@@ -1372,9 +1244,6 @@ export const register: Register = on => {
       await update($, cache, () => null)
       await update($, steps, () => null)
       await setMood($, 'thinking')
-      // A prompt of yours starts the work aloud; a continuation does not.
-      const { isMuted, isQuiet } = await read($, prefs)
-      if (e.text.trim() && !isMuted && !isQuiet) void speak($, say('start')).catch(() => undefined)
     }
 
     return next(e)
@@ -1383,12 +1252,6 @@ export const register: Register = on => {
   on('prompt.submit', async ($, e, next) => {
     if (!e.isMeta) {
       seen.prompt = e.text.slice(0, 400)
-      // Yours, typed or sent by the ear (not Claude going on by itself after
-      // background work): whether this one came by voice.
-      if (e.origin?.kind === 'composer' || e.origin?.kind === 'bridge') {
-        isVoiceTurn = await sentByVoice($)
-        isVoiceCarried = false
-      }
     }
     await noteOrigin($, e.origin)
 
@@ -1418,7 +1281,7 @@ export const register: Register = on => {
     if (!isDecided && !ASKING_TOOLS.has(e.tool_name)) {
       await setMood($, 'asking', `pido permiso para usar ${e.tool_name}`)
       await startWaiting($, `pido permiso para usar ${e.tool_name}.`)
-      await announceQuestion($, `Pido permiso para usar ${e.tool_name}.`, { kind: 'permission', tool: e.tool_name, input: inputText(e.tool_input) })
+      await announceQuestion($, `Pido permiso para usar ${e.tool_name}.`)
     }
 
     return result
@@ -1444,7 +1307,7 @@ export const register: Register = on => {
     if (ASKING_TOOLS.has(e.tool)) {
       const isPlan = e.tool === 'ExitPlanMode'
       await setMood($, 'asking', isPlan ? 'tengo un plan para que lo apruebes' : 'tengo una pregunta para ti')
-      await announceQuestion($, isPlan ? 'Tiene un plan para que lo apruebes.' : 'Tiene una pregunta para ti.', askOf(e as unknown as Record<string, unknown>, isPlan))
+      await announceQuestion($, isPlan ? 'Tiene un plan para que lo apruebes.' : 'Tiene una pregunta para ti.')
       await startWaiting($, isPlan ? 'tengo un plan para que lo apruebes.' : 'tengo una pregunta para ti.')
       try {
         return await next(e)
@@ -1519,18 +1382,11 @@ export const register: Register = on => {
     stopWaiting()
     await bumpStats($, s => ({ ...s, turns: s.turns + 1, workedMs: s.workedMs + (e.durationMs ?? 0) }))
     await startCache($)
-    // A turn you started by voice ends aloud with its summary, in place of
-    // her usual line, unless her voice is off.
-    const ask = turnAsk
-    const isBackground = backgroundAtStop > 0
-    const isSpokenBack = isByVoice() && e.reason === 'answer' && !(await read($, prefs)).isMuted
-    isVoiceTurn = false
-    isVoiceCarried = isSpokenBack && isBackground
 
     if (e.reason === 'answer' && turnAsk) {
       await setMood($, 'asking', 'tengo una pregunta para ti')
       await gainXp($, 'turn')
-      await announce($, 'question', 'Te necesito', turnAsk, isSpokenBack ? '' : say('question'))
+      await announce($, 'question', 'Te necesito', turnAsk)
       await startWaiting($, 'tengo una pregunta para ti.')
       seen.durationMs = e.durationMs
       seen.answer = e.answer.slice(0, 4 * MAX_ANSWER)
@@ -1544,9 +1400,8 @@ export const register: Register = on => {
       await setMood($, 'celebrating', `en ${took}`)
       await gainXp($, 'turn')
       // Not on a $.clock timer: a reload of the mod (which follows any turn
-      // that edited it) cancels timers, and the announcement with them. It
-      // starts processes of its own, so this returns within a second.
-      await announce($, 'done', 'He terminado', summary(e.answer, took), isSpokenBack ? '' : say('done'), false, summary(e.answer, took, Infinity, PHONE_ROOM))
+      // that edited it) cancels timers, and the announcement with them.
+      await announce($, 'done', 'He terminado', summary(e.answer, took), false, summary(e.answer, took, Infinity, PHONE_ROOM))
       seen.durationMs = e.durationMs
       seen.answer = e.answer.slice(0, 4 * MAX_ANSWER)
       tipLater($, 'review')
@@ -1555,10 +1410,9 @@ export const register: Register = on => {
     } else {
       const why = e.reason === 'refusal' ? 'no pudo responder' : 'fallo de la API'
       await setMood($, 'failed', why)
-      await announce($, 'error', 'Me he detenido', `El turno terminó con un error (${why}).`, say('error'))
+      await announce($, 'error', 'Me he detenido', `El turno terminó con un error (${why}).`)
     }
-    // Not awaited: Haiku takes a few seconds, and the turn's end does not wait.
-    if (isSpokenBack) void speakSummary($, e.answer, ask, !isBackground).catch(() => undefined)
+
     await sendStatus($)
 
     return result
