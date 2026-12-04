@@ -1,15 +1,10 @@
 // Narsil's hub: a tiny local server every open conversation pushes its state
 // to, and reads the others' from, so each band can list them all. It opens no
 // window. It shuts itself down when Claude stops sending heartbeats.
-// With the ear on (/narsil escucha on, Windows and macOS), it also runs the one
-// listener (listen.ps1, or listen-mac.swift on macOS) and tells it which keys to
-// press (ear.cjs).
 'use strict'
 
 const http = require('http')
-const { spawn } = require('child_process')
-const { createEar } = require('./ear.cjs')
-const { listenerCommand } = require('./listener.cjs')
+
 
 const port = Number(process.env.NARSIL_PORT || 47190)
 const token = process.env.NARSIL_TOKEN || ''
@@ -33,43 +28,7 @@ const HOSTS = new Set([`127.0.0.1:${port}`, `localhost:${port}`])
 const sessions = new Map()
 let lastBeat = Date.now()
 
-// The ear: wanted or not, the listener running now, and what it decides.
-const ear = createEar()
-// When the ear last pressed Enter, sending what you dictated.
-let earSentAt = null
-let isEarOn = false
-let listener = null
-// A listener that exits while the ear is on is started again, after a while.
-const LISTENER_RESTART_MS = 5000
-
-function startListener() {
-  const how = listenerCommand(process.platform, __dirname)
-  if (listener || !how) return
-  const child = spawn(how.command, how.args, {
-    env: { ...process.env, NARSIL_PORT: String(port), NARSIL_TOKEN: token },
-    stdio: 'ignore',
-    windowsHide: true,
-  })
-  listener = child
-  child.on('exit', () => {
-    if (listener !== child) return
-    listener = null
-    if (isEarOn) setTimeout(() => isEarOn && startListener(), LISTENER_RESTART_MS).unref()
-  })
-  child.on('error', () => undefined)
-}
-
-function setEar(isOn) {
-  isEarOn = isOn
-  if (isOn) return startListener()
-  ear.reset()
-  const child = listener
-  listener = null
-  if (child) child.kill()
-}
-
 function quit() {
-  setEar(false)
   process.exit(0)
 }
 
@@ -114,35 +73,11 @@ const server = http.createServer(async (req, res) => {
   if (!HOSTS.has(String(req.headers.host || '').toLowerCase())) return send(403, 'text/plain', 'forbidden')
   const isTrusted = token !== '' && req.headers['x-narsil-token'] === token
 
-  // The protocol, as the mod checks it: "narsil 9" is the hub that tells the
-  // mod when the ear sent a message and opens the dictation for your answer.
-  if (req.method === 'GET' && url.pathname === '/ping') return send(200, 'text/plain', 'narsil 9')
+  // The protocol, as the mod checks it: "narsil 10" is the hub without the
+  // ear, so a hub still listening to the microphone is closed and replaced.
+  if (req.method === 'GET' && url.pathname === '/ping') return send(200, 'text/plain', 'narsil 10')
   if (!isTrusted) return send(403, 'text/plain', 'forbidden')
   if (req.method === 'GET' && url.pathname === '/sessions') return send(200, 'application/json', JSON.stringify(sessionList()))
-  // The listener's sample (you talked, "Narsil" heard, Claude in front):
-  // the answer is the keys to press, one a line, or "quit" with the ear off.
-  if (req.method === 'GET' && url.pathname === '/ear/tick') {
-    if (!isEarOn) return send(200, 'text/plain', 'quit')
-    const q = url.searchParams
-    const keys = ear.tick({ isVoice: q.get('voice') === '1', isHeard: q.get('heard') === '1', isClaude: q.get('claude') === '1' })
-    if (keys.includes('enter')) earSentAt = Date.now()
-    return send(200, 'text/plain', keys.join('\n'))
-  }
-  // How long ago the ear sent a message (its Enter), in ms, or "none": the
-  // prompt that follows it in the conversation in front came by voice.
-  if (req.method === 'GET' && url.pathname === '/ear/sent') {
-    return send(200, 'text/plain', earSentAt === null ? 'none' : String(Date.now() - earSentAt))
-  }
-  // Narsil has said aloud the answer to a message sent by voice (speak.ps1
-  // tells it once done): the dictation opens again for your answer.
-  if (req.method === 'POST' && url.pathname === '/ear/follow') {
-    ear.follow()
-    return send(204, 'text/plain', '')
-  }
-  if (req.method === 'POST' && url.pathname === '/ear') {
-    setEar(url.searchParams.get('on') === '1')
-    return send(204, 'text/plain', '')
-  }
   if (req.method !== 'POST') return send(404, 'text/plain', 'not found')
 
   const body = await readBody(req)
@@ -174,9 +109,7 @@ const server = http.createServer(async (req, res) => {
 })
 
 server.on('error', () => process.exit(0)) // another hub already owns the port
-server.listen(port, '127.0.0.1', () => {
-  if (process.env.NARSIL_EAR === '1') setEar(true)
-})
+server.listen(port, '127.0.0.1')
 
 setInterval(() => {
   if (Date.now() - lastBeat > HEARTBEAT_TIMEOUT_MS) quit()
